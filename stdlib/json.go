@@ -290,6 +290,13 @@ func (e *jsonEncoder) value(obj object.Object, seen map[object.Object]struct{}, 
 	case *object.Dict:
 		return e.dict(obj, obj.OrderedPairs(), seen, depth)
 	case *object.Instance:
+		// An instance of a dict or list subclass encodes as its items.
+		switch v := obj.BuiltinValue().(type) {
+		case *object.Dict:
+			return e.dict(obj, v.OrderedPairs(), seen, depth)
+		case *object.List:
+			return e.sequence(obj, v.Elements, seen, depth)
+		}
 		// Counter is a dict and a namedtuple a tuple, in Python as here.
 		if jsonIsCounter(obj.Class) {
 			if d, ok := obj.GetField(counterField); ok {
@@ -723,17 +730,10 @@ func jsonKeyLess(a, b object.Object) (bool, object.Object) {
 }
 
 // enumPlainValue returns the value of an IntEnum, IntFlag or StrEnum
-// member, which JSON writes as the int or str it is; ok is false for any
-// other value.
+// member, or of a class Color(str, Enum) member, which JSON writes as the
+// int, float or str it is; ok is false for any other value.
 func enumPlainValue(inst *object.Instance) (object.Object, bool) {
-	if !inst.Class.IsEnum {
-		return nil, false
-	}
-	isValue := inst.Class.IsIntEnum
-	for c := inst.Class; c != nil && !isValue; c = c.BaseClass {
-		isValue = c == strEnumBaseClass
-	}
-	if !isValue {
+	if !inst.Class.IsEnum || inst.Class.EnumMixin == "" {
 		return nil, false
 	}
 	v, ok := inst.GetField("value")

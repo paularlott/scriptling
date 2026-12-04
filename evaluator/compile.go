@@ -1490,6 +1490,7 @@ func compileCall(n *ast.CallExpression) object.EvalFn {
 			if propagates(kwargsVal) {
 				return kwargsVal
 			}
+			kwargsVal = object.UnwrapBuiltin(kwargsVal)
 			dict, ok := kwargsVal.(*object.Dict)
 			if !ok {
 				return errors.NewTypeErrorTagged("argument after ** must be a mapping, not %s", getTypeName(kwargsVal))
@@ -1719,6 +1720,7 @@ func compileMethodCall(n *ast.MethodCallExpression) object.EvalFn {
 			if propagates(kwargsVal) {
 				return kwargsVal
 			}
+			kwargsVal = object.UnwrapBuiltin(kwargsVal)
 			if dict, ok := kwargsVal.(*object.Dict); ok {
 				var b object.KwargsBuilder
 				b.Grow(keywords.Len() + dict.Len())
@@ -4125,6 +4127,7 @@ func compileClass(n *ast.ClassStatement) object.EvalFn {
 			Env:         env,
 			FieldNames:  annotatedNames,
 			AssignNames: assignNames,
+			Mutable:     true,
 		}
 		// A class statement in a loop can chain classes through class
 		// attributes, out of reach of any counted container.
@@ -4140,6 +4143,23 @@ func compileClass(n *ast.ClassStatement) object.EvalFn {
 			baseClassObj := baseClassFn(ctx, env)
 			if propagates(baseClassObj) {
 				return baseClassObj
+			}
+			// class Color(str, Enum): a mixin needs an enum base that takes it.
+			if n.Mixin != "" {
+				base, ok := baseClassObj.(*object.Class)
+				if ok = ok && isEnumBaseName(base.Name); ok {
+					_, ok = enumMixin(base.Name, n.Mixin)
+				}
+				if !ok {
+					return errors.NewTypeErrorTagged("multiple inheritance is not supported: a %s mixin needs the Enum base, as in class Color(%s, Enum)", n.Mixin, n.Mixin)
+				}
+			}
+			// class Config(dict) / class Items(list): the base is a class
+			// that keeps the items in a real dict or list.
+			if b, isBuiltin := baseClassObj.(*object.Builtin); isBuiltin {
+				if bc := builtinBaseClassFor(b); bc != nil {
+					baseClassObj = bc
+				}
 			}
 			// class MyError(ValueError): deriving from a built-in exception
 			// constructor makes this a user exception class.
@@ -4277,8 +4297,8 @@ func compileClass(n *ast.ClassStatement) object.EvalFn {
 		// singleton member instances, in source order.
 		if class.BaseClass != nil && isEnumBaseName(class.BaseClass.Name) {
 			class.IsEnum = true
-			class.IsIntEnum = class.BaseClass.Name == "IntEnum" || class.BaseClass.Name == "IntFlag"
-			if err := buildEnumMembers(class); err != nil {
+			class.EnumMixin, _ = enumMixin(class.BaseClass.Name, n.Mixin)
+			if err := buildEnumMembers(ctx, class); err != nil {
 				return err
 			}
 		}

@@ -9,8 +9,10 @@ import (
 )
 
 func init() {
+	// sqlite3, the Python-compatible module built on scriptling.sqlite, is a
+	// companion module: it exists exactly where the plugin does.
 	plugin.RegisterCompiledIn("scriptling.sqlite", sqliteplugin.Description, func(policy *plugin.Policy) (*object.Library, string) {
 		lib := sqliteplugin.Build(&plugin.StaticPolicy{P: policy})
 		return lib, sqliteplugin.ScriptModule()
-	})
+	}, sqliteplugin.CompiledInModules()...)
 }

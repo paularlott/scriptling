@@ -3,7 +3,9 @@ package stdlib
 import (
 	"context"
 	"fmt"
+	"maps"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/paularlott/scriptling/errors"
@@ -20,29 +22,56 @@ import (
 type tzKey struct {
 	offset int
 	name   string // "" when the timezone was given no name
+	// zone is the IANA key of a zoneinfo.ZoneInfo ("" for a fixed-offset
+	// timezone). A zone's offset and name vary with the instant, so offset
+	// and name are unused for it: read them from the time with t.Zone().
+	zone string
 }
 
 var (
 	tzMu        sync.Mutex
 	tzLocations = map[tzKey]*time.Location{}
 	tzByLoc     = map[*time.Location]tzKey{}
+	// zoneLocs is the set of ZoneInfo zones' locations, read without a lock
+	// so that isZoneLocation adds no locking to naive and fixed-offset
+	// datetimes. Copied on write: there are only as many as zones loaded.
+	zoneLocs atomic.Pointer[map[*time.Location]struct{}]
 )
 
-// tzLocation returns the shared location for a fixed offset and name.
-func tzLocation(k tzKey) *time.Location {
+// registerLocation records loc as k's location. The caller holds tzMu.
+func registerLocation(k tzKey, loc *time.Location) {
+	tzLocations[k] = loc
+	tzByLoc[loc] = k
+	if k.zone != "" {
+		m := map[*time.Location]struct{}{loc: {}}
+		if old := zoneLocs.Load(); old != nil {
+			maps.Copy(m, *old)
+		}
+		zoneLocs.Store(&m)
+	}
+}
+
+// tzLocation returns the shared location for a fixed offset and name. Use
+// keyLocation for a key that may be a ZoneInfo's.
+func tzLocation(offset int, name string) *time.Location {
+	k := tzKey{offset: offset, name: name}
 	tzMu.Lock()
 	defer tzMu.Unlock()
 	if loc, ok := tzLocations[k]; ok {
 		return loc
 	}
 	loc := time.FixedZone(tzDisplayName(k), k.offset)
-	tzLocations[k] = loc
-	tzByLoc[loc] = k
+	registerLocation(k, loc)
 	return loc
 }
 
 // awareKey reports the timezone of an aware time's location.
 func awareKey(loc *time.Location) (tzKey, bool) {
+	// Naive times are held in time.UTC, which is never registered (the UTC
+	// zone and timezone.utc have locations of their own): no lock needed.
+	if loc == time.UTC {
+		return tzKey{}, false
+	}
 	tzMu.Lock()
 	defer tzMu.Unlock()
 	k, ok := tzByLoc[loc]
@@ -50,8 +79,12 @@ func awareKey(loc *time.Location) (tzKey, bool) {
 }
 
 // tzDisplayName is Python's tzname(): the given name, "UTC" for a zero
-// offset, else "UTC+HH:MM".
+// offset, else "UTC+HH:MM". For a zone, whose name depends on the instant,
+// it is the key; use tzNameAt when there is a time.
 func tzDisplayName(k tzKey) string {
+	if k.zone != "" {
+		return k.zone
+	}
 	if k.name != "" {
 		return k.name
 	}
@@ -59,6 +92,16 @@ func tzDisplayName(k tzKey) string {
 		return "UTC"
 	}
 	return "UTC" + formatUTCOffset(k.offset, true)
+}
+
+// tzNameAt is tzname() for an aware time with key k: a zone's abbreviation
+// in force at t (BST, GMT, ...), else tzDisplayName.
+func tzNameAt(k tzKey, t time.Time) string {
+	if k.zone != "" {
+		name, _ := t.Zone()
+		return name
+	}
+	return tzDisplayName(k)
 }
 
 // formatUTCOffset renders an offset as +HH:MM (with colon) or +HHMM, with
@@ -115,17 +158,39 @@ func timezoneKey(o object.Object) (tzKey, bool) {
 	return k, true
 }
 
+// tzinfoKey reads any tzinfo this package provides: a datetime.timezone or
+// a zoneinfo.ZoneInfo.
+func tzinfoKey(o object.Object) (tzKey, bool) {
+	if k, ok := timezoneKey(o); ok {
+		return k, true
+	}
+	if key, ok := zoneInfoKey(o); ok {
+		return tzKey{zone: key}, true
+	}
+	return tzKey{}, false
+}
+
 // tzinfoLocation converts a tzinfo argument: None is naive (ok, nil), a
-// timezone its location; anything else is a TypeError.
+// timezone or ZoneInfo its location; anything else is a TypeError.
 func tzinfoLocation(o object.Object) (*time.Location, object.Object) {
 	if o == nil || o.Type() == object.NULL_OBJ {
 		return nil, nil
 	}
-	k, ok := timezoneKey(o)
+	k, ok := tzinfoKey(o)
 	if !ok {
 		return nil, errors.NewTypeErrorTagged("tzinfo argument must be None or of a tzinfo subclass, not type '%s'", object.PythonTypeName(o))
 	}
-	return tzLocation(k), nil
+	return keyLocation(k)
+}
+
+// keyLocation is tzLocation for any key: a ZoneInfo's zone is loaded (it
+// may not be, as a ZoneInfo's fields can be reassigned), so an unknown key
+// is an error rather than a naive datetime.
+func keyLocation(k tzKey) (*time.Location, object.Object) {
+	if k.zone != "" {
+		return loadZone(k.zone)
+	}
+	return tzLocation(k.offset, k.name), nil
 }
 
 // tzinfoOf is the tzinfo attribute for a datetime's time.
@@ -136,6 +201,9 @@ func tzinfoOf(t time.Time) object.Object {
 	}
 	if k == (tzKey{}) {
 		return utcTimezone
+	}
+	if k.zone != "" {
+		return zoneInfoInstance(k.zone)
 	}
 	return newTimezoneInstance(k)
 }
@@ -189,7 +257,7 @@ func init() {
 			if loc == nil {
 				// The local zone, as a fixed offset.
 				name, off := localInstant(t).Zone()
-				loc = tzLocation(tzKey{offset: off, name: name})
+				loc = tzLocation(off, name)
 			}
 			if isNaive(t) {
 				t = localInstant(t)
@@ -228,9 +296,9 @@ func init() {
 			if !aware {
 				return &object.Null{}
 			}
-			return object.NewString(tzDisplayName(k))
+			return object.NewString(tzNameAt(k, t))
 		},
-		HelpText: "tzname() - The zone's name, None when naive",
+		HelpText: "tzname() - The zone's name (for a ZoneInfo, the abbreviation in force then), None when naive",
 	}
 
 	m := TimezoneClass.Methods

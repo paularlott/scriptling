@@ -13,7 +13,11 @@ func TestUnescapeString(t *testing.T) {
 		{`\x41\101\0`, false, "AA\x00"},
 		{`\u00e9\U0001F600`, false, "é\U0001F600"},
 		{`\d+\s`, false, `\d+\s`}, // unknown escapes are kept
-		{`\x4\xZZ\N{BULLET}`, false, `\x4\xZZ\N{BULLET}`},
+		{`\x4\xZZ`, false, `\x4\xZZ`},
+		{`\N{BULLET} \N{bullet}\N{EM DASH}`, false, "\u2022 \u2022\u2014"},
+		{`\N{CJK UNIFIED IDEOGRAPH-4E00}`, false, "\u4e00"},
+		{`\N{NO SUCH NAME}\N{}\N{BULLET`, false, `\N{NO SUCH NAME}\N{}\N{BULLET`}, // kept as written
+		{`\N{BULLET}`, true, `\N{BULLET}`},                                        // not an escape in bytes
 		{"one\\\ntwo", false, "onetwo"},
 		{`\xff\377`, true, "\xff\xff"}, // raw bytes
 		{`\u1234`, true, `\u1234`},     // not an escape in bytes

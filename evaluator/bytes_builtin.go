@@ -45,6 +45,11 @@ func bytesConstructorFn(ctx context.Context, kwargs object.Kwargs, args ...objec
 	if len(args) == 0 {
 		return object.NewBytes(nil)
 	}
+	if len(args) == 1 {
+		if ba := bytearrayOf(args[0]); ba != nil {
+			return object.NewBytes(append([]byte(nil), ba.b...))
+		}
+	}
 	if len(args) > 2 {
 		return errors.NewTypeErrorTagged("bytes() takes at most 2 arguments (%d given)", len(args))
 	}

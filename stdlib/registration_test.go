@@ -42,6 +42,7 @@ func TestLibraryNamesContents(t *testing.T) {
 		stdlib.HTMLParserLibraryName, stdlib.ShlexLibraryName, stdlib.SecretsLibraryName,
 		stdlib.JSONLibraryName, stdlib.URLParseLibraryName,
 		stdlib.OperatorLibraryName, stdlib.ABCLibraryName,
+		stdlib.PprintLibraryName, stdlib.TracebackLibraryName,
 	}
 	for _, n := range mustHave {
 		if !slices.Contains(names, n) {
@@ -50,7 +51,7 @@ func TestLibraryNamesContents(t *testing.T) {
 	}
 	// Pin the literal script names too, so renaming a constant cannot
 	// silently change what scripts import.
-	for _, n := range []string{"csv", "scriptling.csv", "xml", "scriptling.xml", "html.parser", "shlex", "secrets", "operator", "abc"} {
+	for _, n := range []string{"csv", "scriptling.csv", "xml", "scriptling.xml", "html.parser", "shlex", "secrets", "operator", "abc", "pprint", "traceback"} {
 		if !slices.Contains(names, n) {
 			t.Errorf("stdlib.LibraryNames() lacks script name %q", n)
 		}
@@ -91,6 +92,8 @@ func TestStdlibRepresentativeCalls(t *testing.T) {
 		{"secrets", "import secrets\nstr(len(secrets.token_hex(8)))", "16"},
 		{"json", "import json\njson.dumps({'a': 1})", `{"a": 1}`},
 		{"operator", "import operator\nstr(sorted([(1, 'b'), (2, 'a')], key=operator.itemgetter(1))[0][0])", "2"},
+		{"pprint", "import pprint\npprint.pformat({'b': 1, 'a': [1, 2]})", "{'a': [1, 2], 'b': 1}"},
+		{"traceback", "import traceback\ntry:\n    int('x')\nexcept ValueError:\n    r = traceback.format_exc()\nr", "ValueError: invalid literal for int() with base 10: 'x'\n"},
 		{"abc", "from abc import ABC, abstractmethod\nclass S(ABC):\n    @abstractmethod\n    def f(self): pass\nclass T(S):\n    def f(self): return 'ok'\nT().f()", "ok"},
 	}
 	for _, tt := range tests {

@@ -335,8 +335,8 @@ func isinstanceOfTypeName(obj object.Object, name string) bool {
 				return true
 			}
 		}
-		// An IntEnum or StrEnum member is an int or a str.
-		if name == "int" || name == "str" {
+		// An IntEnum, StrEnum or mixin enum member is an int, str or float.
+		if name == "int" || name == "str" || name == "float" {
 			if v, ok := valueMember(o); ok {
 				return isinstanceOfTypeName(v, name)
 			}

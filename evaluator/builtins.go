@@ -416,7 +416,8 @@ For exceptions, returns just the exception message.`,
 					return errors.NewValueError("int() base must be >= 2 and <= 36, or 0")
 				}
 			}
-			switch arg := args[0].(type) {
+			// An enum member of an int, float or str enum converts as its value.
+			switch arg := valueOf(args[0]).(type) {
 			case *object.Integer:
 				if hasBase {
 					return &object.Error{Message: "int() can't convert non-string with explicit base", ExceptionType: object.ExceptionTypeTypeError}
@@ -472,7 +473,7 @@ Examples: int("ff", 16) == 255, int("0b1010", 2) == 10, int("77", 8) == 63`,
 			if err := errors.ExactArgs(args, 1); err != nil {
 				return err
 			}
-			switch arg := args[0].(type) {
+			switch arg := valueOf(args[0]).(type) {
 			case *object.Float:
 				return arg
 			case *object.Integer:
@@ -2302,7 +2303,7 @@ with __iter__ or __next__. Use with next() to manually advance iteration.`,
 		},
 		HelpText: `dir([obj]) - Return a sorted list of names
 
-With no argument: returns all builtin names.
+With no argument: the names defined in the current scope.
 For instances: fields and methods (including inherited).
 For classes: method names.
 For dicts: key names.`,
@@ -2345,6 +2346,18 @@ issubclass(bool, int) and issubclass(MyError, Exception) are True.`,
 					clone.SetField(k, v)
 					return true
 				})
+				if c, ok := o.NativeData.(object.NativeCloner); ok {
+					clone.NativeData = c.CloneNative()
+				}
+				// A dict or list subclass: a shallow copy of its items.
+				switch v := o.BuiltinValue().(type) {
+				case *object.Dict:
+					d := object.NewDictSized(v.Len())
+					d.StoreFrom(v)
+					clone.NativeData = &object.BuiltinBase{Value: d}
+				case *object.List:
+					clone.NativeData = &object.BuiltinBase{Value: &object.List{Elements: append([]object.Object(nil), v.Elements...)}}
+				}
 				return clone
 			default:
 				return args[0] // scalars are immutable
@@ -3028,7 +3041,7 @@ func init() {
 	for _, name := range []string{
 		"BaseException", "LookupError", "ArithmeticError",
 		"FileNotFoundError", "FileExistsError", "IsADirectoryError",
-		"NotADirectoryError", "TimeoutError", "ConnectionError",
+		"NotADirectoryError", "PermissionError", "TimeoutError", "ConnectionError",
 		"ModuleNotFoundError", "RecursionError", "NotImplementedError",
 		"UnicodeError", "UnicodeDecodeError", "UnicodeEncodeError",
 		"KeyboardInterrupt", "JSONDecodeError", "AssertionError",
@@ -4176,8 +4189,14 @@ func iterFunctionImpl(ctx context.Context, kwargs object.Kwargs, args ...object.
 func dirFunctionImpl(ctx context.Context, kwargs object.Kwargs, args ...object.Object) object.Object {
 	var names []string
 	if len(args) == 0 {
-		for name := range builtins {
-			names = append(names, name)
+		// As in Python: the names bound in the current scope.
+		if env := GetEnvFromContext(ctx); env != nil {
+			bound, values := env.Bindings()
+			for i, name := range bound {
+				if values[i] != nil && name != "__class__" {
+					names = append(names, name)
+				}
+			}
 		}
 	} else {
 		switch o := args[0].(type) {

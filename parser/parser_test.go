@@ -1155,6 +1155,43 @@ func TestClassStatement(t *testing.T) {
 	}
 }
 
+// TestClassEnumMixin: class C(str, Enum) parses to the mixin and the base;
+// any other pair of bases is the one multiple-inheritance error.
+func TestClassEnumMixin(t *testing.T) {
+	for _, tc := range []struct{ input, mixin, base string }{
+		{"class C(str, Enum):\n    pass", "str", "Enum"},
+		{"class C(int, enum.Enum):\n    pass", "int", "enum.Enum"},
+		{"class C(float, Enum):\n    pass", "float", "Enum"},
+		{"class C(Enum):\n    pass", "", "Enum"},
+	} {
+		p := New(lexer.New(tc.input))
+		program := p.ParseProgram()
+		checkParserErrors(t, p)
+		stmt := program.Statements[0].(*ast.ClassStatement)
+		base := "enum.Enum" // the dotted base
+		if id, ok := stmt.BaseClass.(*ast.Identifier); ok {
+			base = id.Value()
+		}
+		if stmt.Mixin != tc.mixin || stmt.BaseClass == nil || base != tc.base {
+			t.Errorf("%q: mixin %q base %q, want %q %q", tc.input, stmt.Mixin, base, tc.mixin, tc.base)
+		}
+	}
+	for _, input := range []string{
+		"class C(A, B):\n    pass",
+		"class C(str, int):\n    pass",
+		"class C(int, str):\n    pass",
+		"class C(str, Enum, A):\n    pass",
+		"class C(Enum, str):\n    pass",
+	} {
+		p := New(lexer.New(input))
+		p.ParseProgram()
+		errs := p.Errors()
+		if len(errs) != 1 || !strings.Contains(errs[0], "multiple inheritance is not supported") {
+			t.Errorf("%q: errors %v, want the one multiple inheritance error", input, errs)
+		}
+	}
+}
+
 func TestTryStatement(t *testing.T) {
 	input := `try:
     pass

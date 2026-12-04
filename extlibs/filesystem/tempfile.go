@@ -86,6 +86,12 @@ Parameters:
   prefix  Prefix for the temporary directory name (default "tmp")
   dir     Parent directory (default: system temp directory)`,
 		},
+		"TemporaryDirectory": {
+			Fn: func(ctx context.Context, kwargs object.Kwargs, args ...object.Object) object.Object {
+				return t.temporaryDirectory(ctx, kwargs, args)
+			},
+			HelpText: temporaryDirectoryHelp,
+		},
 		"gettempdir": {
 			Fn: func(ctx context.Context, kwargs object.Kwargs, args ...object.Object) object.Object {
 				if err := errors.ExactArgs(args, 0); err != nil {
@@ -216,4 +222,165 @@ func parseTempfileKwargs(kwargs object.Kwargs) (suffix, prefix, dir string, errO
 // use the * we insert as the sole random placeholder.
 func sanitizeTempPattern(s string) string {
 	return strings.ReplaceAll(s, "*", "")
+}
+
+const temporaryDirectoryHelp = `TemporaryDirectory(suffix="", prefix="tmp", dir=None, ignore_cleanup_errors=False, delete=True) - A temporary directory removed when done
+
+Creates a new temporary directory, as mkdtemp does, and returns an object
+whose name attribute is its path. Used with "with", the path is bound by "as"
+and the directory and everything in it are removed when the block ends, even
+if it raised. Without "with", call cleanup() to remove it: unlike Python it is
+not removed when the object is garbage collected.
+
+The directory is created and removed under the same allowed paths as the
+rest of tempfile. Removal does not follow symbolic links: a link inside the
+directory is removed, never what it points to.
+
+Parameters:
+  suffix                 Suffix for the directory name (default "")
+  prefix                 Prefix for the directory name (default "tmp")
+  dir                    Parent directory (default: gettempdir())
+  ignore_cleanup_errors  Ignore errors while removing the directory
+  delete                 Remove the directory when the with block ends (default True)
+
+Example:
+  import tempfile, os
+  with tempfile.TemporaryDirectory() as tmp:
+      os.write_file(os.path.join(tmp, "data.txt"), "hello")
+  # tmp and its contents are gone here`
+
+// tempDirData is the state behind a TemporaryDirectory instance.
+type tempDirData struct {
+	path         string
+	ignoreErrors bool
+	delete       bool
+	config       fssecurity.Config
+}
+
+var temporaryDirectoryClass = &object.Class{
+	Name: "TemporaryDirectory",
+	Methods: map[string]object.Object{
+		"cleanup": &object.Builtin{
+			Fn: func(ctx context.Context, kwargs object.Kwargs, args ...object.Object) object.Object {
+				d, errObj := tempDirFrom(args)
+				if errObj != nil {
+					return errObj
+				}
+				if errObj := d.cleanup(ctx); errObj != nil {
+					return errObj
+				}
+				return &object.Null{}
+			},
+			HelpText: `cleanup() - Remove the directory and everything in it`,
+		},
+		"__enter__": &object.Builtin{
+			Fn: func(ctx context.Context, kwargs object.Kwargs, args ...object.Object) object.Object {
+				d, errObj := tempDirFrom(args)
+				if errObj != nil {
+					return errObj
+				}
+				return object.NewString(d.path)
+			},
+		},
+		"__exit__": &object.Builtin{
+			Fn: func(ctx context.Context, kwargs object.Kwargs, args ...object.Object) object.Object {
+				d, errObj := tempDirFrom(args)
+				if errObj != nil {
+					return errObj
+				}
+				if d.delete {
+					if errObj := d.cleanup(ctx); errObj != nil {
+						return errObj
+					}
+				}
+				return object.NewBoolean(false)
+			},
+		},
+	},
+}
+
+func tempDirFrom(args []object.Object) (*tempDirData, object.Object) {
+	if len(args) < 1 {
+		return nil, errors.NewError("missing self")
+	}
+	if inst, ok := args[0].(*object.Instance); ok {
+		if d, ok := inst.NativeData.(*tempDirData); ok {
+			return d, nil
+		}
+	}
+	return nil, errors.NewTypeErrorTagged("expected a TemporaryDirectory")
+}
+
+// cleanup removes the directory tree. A directory already gone is not an
+// error, so cleanup() followed by the end of a with block is fine.
+func (d *tempDirData) cleanup(ctx context.Context) object.Object {
+	if errObj := checkPathSecurity(d.config, d.path); errObj != nil {
+		return errObj
+	}
+	var rmErr error
+	object.RunBlocking(ctx, func() { rmErr = os.RemoveAll(d.path) })
+	if rmErr != nil && !d.ignoreErrors {
+		return pathErrorException("cannot remove temporary directory", rmErr)
+	}
+	return nil
+}
+
+func (t *tempfileLibraryInstance) temporaryDirectory(ctx context.Context, kwargs object.Kwargs, args []object.Object) object.Object {
+	if errObj := errors.CheckKwargs("TemporaryDirectory", kwargs, "suffix", "prefix", "dir", "ignore_cleanup_errors", "delete"); errObj != nil {
+		return errObj
+	}
+	if len(args) > 4 {
+		return errors.NewTypeErrorTagged("TemporaryDirectory() takes at most 4 positional arguments (%d given)", len(args))
+	}
+	names := []string{"suffix", "prefix", "dir", "ignore_cleanup_errors"}
+	arg := func(name string) object.Object {
+		for i, n := range names {
+			if n == name && i < len(args) {
+				return args[i]
+			}
+		}
+		if v, ok := kwargs.Lookup(name); ok {
+			return v
+		}
+		return nil
+	}
+	str := func(name string) (string, object.Object) {
+		v := arg(name)
+		if v == nil || v.Type() == object.NULL_OBJ {
+			return "", nil
+		}
+		return v.AsString()
+	}
+	suffix, errObj := str("suffix")
+	if errObj != nil {
+		return errObj
+	}
+	prefix, errObj := str("prefix")
+	if errObj != nil {
+		return errObj
+	}
+	if prefix == "" {
+		prefix = "tmp"
+	}
+	dir, errObj := str("dir")
+	if errObj != nil {
+		return errObj
+	}
+	d := &tempDirData{delete: true, config: t.config}
+	if v := arg("ignore_cleanup_errors"); v != nil {
+		if d.ignoreErrors, errObj = v.AsBool(); errObj != nil {
+			return errObj
+		}
+	}
+	if v := arg("delete"); v != nil {
+		if d.delete, errObj = v.AsBool(); errObj != nil {
+			return errObj
+		}
+	}
+	path, errObj := t.makeTempDir(ctx, suffix, prefix, dir)
+	if errObj != nil {
+		return errObj
+	}
+	d.path = path
+	return object.NewInstanceWithData(temporaryDirectoryClass, map[string]object.Object{"name": object.NewString(path)}, d)
 }

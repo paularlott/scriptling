@@ -1,0 +1,372 @@
+[
+ {
+  "name": "short dict",
+  "code": "out = pprint.pformat({'b': 1, 'a': 2})",
+  "want": "{'a': 2, 'b': 1}"
+ },
+ {
+  "name": "short dict unsorted",
+  "code": "out = pprint.pformat({'b': 1, 'a': 2}, sort_dicts=False)",
+  "want": "{'b': 1, 'a': 2}"
+ },
+ {
+  "name": "empty containers",
+  "code": "out = pprint.pformat([[], {}, (), set(), frozenset(), '', b''])",
+  "want": "[[], {}, (), set(), frozenset(), '', b'']"
+ },
+ {
+  "name": "long list",
+  "code": "out = pprint.pformat(list(range(40)))",
+  "want": "[0,\n 1,\n 2,\n 3,\n 4,\n 5,\n 6,\n 7,\n 8,\n 9,\n 10,\n 11,\n 12,\n 13,\n 14,\n 15,\n 16,\n 17,\n 18,\n 19,\n 20,\n 21,\n 22,\n 23,\n 24,\n 25,\n 26,\n 27,\n 28,\n 29,\n 30,\n 31,\n 32,\n 33,\n 34,\n 35,\n 36,\n 37,\n 38,\n 39]"
+ },
+ {
+  "name": "long list compact",
+  "code": "out = pprint.pformat(list(range(60)), compact=True)",
+  "want": "[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21,\n 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41,\n 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59]"
+ },
+ {
+  "name": "long list width 20",
+  "code": "out = pprint.pformat(list(range(12)), width=20)",
+  "want": "[0,\n 1,\n 2,\n 3,\n 4,\n 5,\n 6,\n 7,\n 8,\n 9,\n 10,\n 11]"
+ },
+ {
+  "name": "nested",
+  "code": "out = pprint.pformat({'key%d' % i: {'inner': list(range(i)), 'name': 'x' * i} for i in range(8)})",
+  "want": "{'key0': {'inner': [], 'name': ''},\n 'key1': {'inner': [0], 'name': 'x'},\n 'key2': {'inner': [0, 1], 'name': 'xx'},\n 'key3': {'inner': [0, 1, 2], 'name': 'xxx'},\n 'key4': {'inner': [0, 1, 2, 3], 'name': 'xxxx'},\n 'key5': {'inner': [0, 1, 2, 3, 4], 'name': 'xxxxx'},\n 'key6': {'inner': [0, 1, 2, 3, 4, 5], 'name': 'xxxxxx'},\n 'key7': {'inner': [0, 1, 2, 3, 4, 5, 6], 'name': 'xxxxxxx'}}"
+ },
+ {
+  "name": "nested indent 4",
+  "code": "out = pprint.pformat({'key%d' % i: [i, {'a': i}] * 3 for i in range(5)}, indent=4)",
+  "want": "{   'key0': [0, {'a': 0}, 0, {'a': 0}, 0, {'a': 0}],\n    'key1': [1, {'a': 1}, 1, {'a': 1}, 1, {'a': 1}],\n    'key2': [2, {'a': 2}, 2, {'a': 2}, 2, {'a': 2}],\n    'key3': [3, {'a': 3}, 3, {'a': 3}, 3, {'a': 3}],\n    'key4': [4, {'a': 4}, 4, {'a': 4}, 4, {'a': 4}]}"
+ },
+ {
+  "name": "nested width 30",
+  "code": "out = pprint.pformat([{'a': 1, 'b': [1, 2, 3]}, ('x', 'y', ['z'] * 5), {'k': {'k2': {'k3': list(range(10))}}}], width=30)",
+  "want": "[{'a': 1, 'b': [1, 2, 3]},\n ('x',\n  'y',\n  ['z', 'z', 'z', 'z', 'z']),\n {'k': {'k2': {'k3': [0,\n                      1,\n                      2,\n                      3,\n                      4,\n                      5,\n                      6,\n                      7,\n                      8,\n                      9]}}}]"
+ },
+ {
+  "name": "tuple single",
+  "code": "out = pprint.pformat((['a' * 50, 'b' * 50],))",
+  "want": "(['aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',\n  'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'],)"
+ },
+ {
+  "name": "tuple long",
+  "code": "out = pprint.pformat(tuple('item%d' % i for i in range(20)))",
+  "want": "('item0',\n 'item1',\n 'item2',\n 'item3',\n 'item4',\n 'item5',\n 'item6',\n 'item7',\n 'item8',\n 'item9',\n 'item10',\n 'item11',\n 'item12',\n 'item13',\n 'item14',\n 'item15',\n 'item16',\n 'item17',\n 'item18',\n 'item19')"
+ },
+ {
+  "name": "set ints",
+  "code": "out = pprint.pformat(set(range(30)))",
+  "want": "{0,\n 1,\n 2,\n 3,\n 4,\n 5,\n 6,\n 7,\n 8,\n 9,\n 10,\n 11,\n 12,\n 13,\n 14,\n 15,\n 16,\n 17,\n 18,\n 19,\n 20,\n 21,\n 22,\n 23,\n 24,\n 25,\n 26,\n 27,\n 28,\n 29}"
+ },
+ {
+  "name": "set wrap sorted",
+  "code": "out = pprint.pformat({'pear', 'apple', 'fig', 'banana', 'cherry', 'date', 'elderberry', 'grape', 'kiwi'}, width=30)",
+  "want": "{'apple',\n 'banana',\n 'cherry',\n 'date',\n 'elderberry',\n 'fig',\n 'grape',\n 'kiwi',\n 'pear'}"
+ },
+ {
+  "name": "frozenset wrap",
+  "code": "out = pprint.pformat(frozenset(range(25)), width=40)",
+  "want": "frozenset({0,\n           1,\n           2,\n           3,\n           4,\n           5,\n           6,\n           7,\n           8,\n           9,\n           10,\n           11,\n           12,\n           13,\n           14,\n           15,\n           16,\n           17,\n           18,\n           19,\n           20,\n           21,\n           22,\n           23,\n           24})"
+ },
+ {
+  "name": "mixed type set",
+  "code": "out = pprint.pformat([{1, 'a', 2.5}] if False else {3, 1, 2})",
+  "want": "{1, 2, 3}"
+ },
+ {
+  "name": "long string",
+  "code": "out = pprint.pformat('the quick brown fox jumps over the lazy dog ' * 5)",
+  "want": "('the quick brown fox jumps over the lazy dog the quick brown fox jumps over '\n 'the lazy dog the quick brown fox jumps over the lazy dog the quick brown fox '\n 'jumps over the lazy dog the quick brown fox jumps over the lazy dog ')"
+ },
+ {
+  "name": "long string in list",
+  "code": "out = pprint.pformat(['the quick brown fox jumps over the lazy dog ' * 3, 'short'])",
+  "want": "['the quick brown fox jumps over the lazy dog the quick brown fox jumps over '\n 'the lazy dog the quick brown fox jumps over the lazy dog ',\n 'short']"
+ },
+ {
+  "name": "long string in dict",
+  "code": "out = pprint.pformat({'text': 'lorem ipsum dolor sit amet ' * 6, 'n': 1})",
+  "want": "{'n': 1,\n 'text': 'lorem ipsum dolor sit amet lorem ipsum dolor sit amet lorem ipsum '\n         'dolor sit amet lorem ipsum dolor sit amet lorem ipsum dolor sit amet '\n         'lorem ipsum dolor sit amet '}"
+ },
+ {
+  "name": "string with newlines",
+  "code": "out = pprint.pformat('line one\\nline two is longer\\n' * 4, width=30)",
+  "want": "('line one\\n'\n 'line two is longer\\n'\n 'line one\\n'\n 'line two is longer\\n'\n 'line one\\n'\n 'line two is longer\\n'\n 'line one\\n'\n 'line two is longer\\n')"
+ },
+ {
+  "name": "string no spaces",
+  "code": "out = pprint.pformat('x' * 200)",
+  "want": "'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'"
+ },
+ {
+  "name": "string width 20",
+  "code": "out = pprint.pformat(['hello world foo bar baz qux'], width=20)",
+  "want": "['hello world foo '\n 'bar baz qux']"
+ },
+ {
+  "name": "unicode string",
+  "code": "out = pprint.pformat('héllo wörld ünïcödé ' * 6)",
+  "want": "('héllo wörld ünïcödé héllo wörld ünïcödé héllo wörld ünïcödé héllo wörld '\n 'ünïcödé héllo wörld ünïcödé héllo wörld ünïcödé ')"
+ },
+ {
+  "name": "long bytes",
+  "code": "out = pprint.pformat(bytes(range(40)))",
+  "want": "(b'\\x00\\x01\\x02\\x03\\x04\\x05\\x06\\x07\\x08\\t\\n\\x0b\\x0c\\r\\x0e\\x0f\\x10\\x11\\x12\\x13'\n b'\\x14\\x15\\x16\\x17\\x18\\x19\\x1a\\x1b\\x1c\\x1d\\x1e\\x1f !\"#$%&\\'')"
+ },
+ {
+  "name": "bytes in list",
+  "code": "out = pprint.pformat([b'abcdefghijklmnopqrstuvwxyz' * 4])",
+  "want": "[b'abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwx'\n b'yzabcdefghijklmnopqrstuvwxyz']"
+ },
+ {
+  "name": "depth 1",
+  "code": "out = pprint.pformat({'a': [1, [2, [3]]], 'b': (1, (2,)), 'c': {'d': {}}}, depth=1)",
+  "want": "{'a': [...], 'b': (...), 'c': {...}}"
+ },
+ {
+  "name": "depth 2",
+  "code": "out = pprint.pformat({'a': [1, [2, [3]]], 'b': (1, (2,)), 'c': {'d': {'e': 1}}}, depth=2)",
+  "want": "{'a': [1, [...]], 'b': (1, (...,)), 'c': {'d': {...}}}"
+ },
+ {
+  "name": "depth 2 wrapped",
+  "code": "out = pprint.pformat([[list(range(20))] * 3, {'x': [[1]]}], depth=2, width=20)",
+  "want": "[[[...],\n  [...],\n  [...]],\n {'x': [...]}]"
+ },
+ {
+  "name": "recursion list",
+  "code": "x = [1, 2]\nx.append(x)\nout = re.sub(r'id=-?\\d+', 'id=N', pprint.pformat(x))",
+  "want": "[1, 2, <Recursion on list with id=N>]"
+ },
+ {
+  "name": "recursion dict",
+  "code": "d = {'a': 1}\nd['self'] = d\nout = re.sub(r'id=-?\\d+', 'id=N', pprint.pformat(d))",
+  "want": "{'a': 1, 'self': <Recursion on dict with id=N>}"
+ },
+ {
+  "name": "recursion wrapped",
+  "code": "x = list(range(30))\nx.append(x)\nout = re.sub(r'id=-?\\d+', 'id=N', pprint.pformat(x))",
+  "want": "[0,\n 1,\n 2,\n 3,\n 4,\n 5,\n 6,\n 7,\n 8,\n 9,\n 10,\n 11,\n 12,\n 13,\n 14,\n 15,\n 16,\n 17,\n 18,\n 19,\n 20,\n 21,\n 22,\n 23,\n 24,\n 25,\n 26,\n 27,\n 28,\n 29,\n <Recursion on list with id=N>]"
+ },
+ {
+  "name": "saferepr recursion",
+  "code": "x = [1]\nx.append(x)\nout = re.sub(r'id=-?\\d+', 'id=N', pprint.saferepr(x))",
+  "want": "[1, <Recursion on list with id=N>]"
+ },
+ {
+  "name": "saferepr dict sorted",
+  "code": "out = pprint.saferepr({'z': 1, 'a': [3, 2]})",
+  "want": "{'a': [3, 2], 'z': 1}"
+ },
+ {
+  "name": "isreadable",
+  "code": "x = [1]\nx.append(x)\nout = repr([pprint.isreadable([1, 'a', (2,)]), pprint.isreadable(x), pprint.isreadable(object), pprint.isrecursive(x), pprint.isrecursive([[1]])])",
+  "want": "[True, False, False, True, False]"
+ },
+ {
+  "name": "custom repr",
+  "code": "class P:\n    def __init__(self, n):\n        self.n = n\n    def __repr__(self):\n        return 'P(%d)' % self.n\nout = pprint.pformat([P(i) for i in range(20)])",
+  "want": "[P(0),\n P(1),\n P(2),\n P(3),\n P(4),\n P(5),\n P(6),\n P(7),\n P(8),\n P(9),\n P(10),\n P(11),\n P(12),\n P(13),\n P(14),\n P(15),\n P(16),\n P(17),\n P(18),\n P(19)]"
+ },
+ {
+  "name": "custom repr long",
+  "code": "class Q:\n    def __repr__(self):\n        return 'Q<' + 'z' * 90 + '>'\nout = pprint.pformat({'q': Q(), 'r': [Q()]})",
+  "want": "{'q': Q<zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz>,\n 'r': [Q<zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz>]}"
+ },
+ {
+  "name": "underscore numbers",
+  "code": "out = pprint.pformat([1234567, -9876543210, 12, 1000], underscore_numbers=True)",
+  "want": "[1_234_567, -9_876_543_210, 12, 1_000]"
+ },
+ {
+  "name": "underscore numbers wrapped",
+  "code": "out = pprint.pformat({'n%d' % i: 10 ** i for i in range(12)}, underscore_numbers=True)",
+  "want": "{'n0': 1,\n 'n1': 10,\n 'n10': 10_000_000_000,\n 'n11': 100_000_000_000,\n 'n2': 100,\n 'n3': 1_000,\n 'n4': 10_000,\n 'n5': 100_000,\n 'n6': 1_000_000,\n 'n7': 10_000_000,\n 'n8': 100_000_000,\n 'n9': 1_000_000_000}"
+ },
+ {
+  "name": "floats bools none",
+  "code": "out = pprint.pformat([1.5, 1e100, -0.0, True, False, None, 1/3] * 3)",
+  "want": "[1.5,\n 1e+100,\n -0.0,\n True,\n False,\n None,\n 0.3333333333333333,\n 1.5,\n 1e+100,\n -0.0,\n True,\n False,\n None,\n 0.3333333333333333,\n 1.5,\n 1e+100,\n -0.0,\n True,\n False,\n None,\n 0.3333333333333333]"
+ },
+ {
+  "name": "dict int keys sorted",
+  "code": "out = pprint.pformat({i: str(i) * 10 for i in [5, 3, 9, 1, 7, 2]})",
+  "want": "{1: '1111111111',\n 2: '2222222222',\n 3: '3333333333',\n 5: '5555555555',\n 7: '7777777777',\n 9: '9999999999'}"
+ },
+ {
+  "name": "dict mixed keys",
+  "code": "out = pprint.pformat({1: 'a', 'b': 2, 2.5: 'c', None: 0}) if False else pprint.pformat({3: 'a' * 30, 1: 'b' * 30, 2: 'c' * 30})",
+  "want": "{1: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',\n 2: 'cccccccccccccccccccccccccccccc',\n 3: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'}"
+ },
+ {
+  "name": "unsorted wrapped",
+  "code": "out = pprint.pformat({'zeta': 'z' * 30, 'alpha': 'a' * 30, 'mid': 'm' * 30}, sort_dicts=False)",
+  "want": "{'zeta': 'zzzzzzzzzzzzzzzzzzzzzzzzzzzzzz',\n 'alpha': 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',\n 'mid': 'mmmmmmmmmmmmmmmmmmmmmmmmmmmmmm'}"
+ },
+ {
+  "name": "pp unsorted",
+  "code": "import io\nbuf = io.StringIO()\npprint.pp({'zeta': 'z' * 30, 'alpha': 'a' * 30, 'mid': 'm' * 30}, stream=buf)\nout = buf.getvalue()",
+  "want": "{'zeta': 'zzzzzzzzzzzzzzzzzzzzzzzzzzzzzz',\n 'alpha': 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',\n 'mid': 'mmmmmmmmmmmmmmmmmmmmmmmmmmmmmm'}\n"
+ },
+ {
+  "name": "pprint stream",
+  "code": "import io\nbuf = io.StringIO()\npprint.pprint({'b': [1, 2], 'a': 'x' * 100}, stream=buf, width=40)\nout = buf.getvalue()",
+  "want": "{'a': 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx',\n 'b': [1, 2]}\n"
+ },
+ {
+  "name": "pprint positional",
+  "code": "import io\nbuf = io.StringIO()\npprint.pprint(list(range(30)), buf, 2, 30)\nout = buf.getvalue()",
+  "want": "[ 0,\n  1,\n  2,\n  3,\n  4,\n  5,\n  6,\n  7,\n  8,\n  9,\n  10,\n  11,\n  12,\n  13,\n  14,\n  15,\n  16,\n  17,\n  18,\n  19,\n  20,\n  21,\n  22,\n  23,\n  24,\n  25,\n  26,\n  27,\n  28,\n  29]\n"
+ },
+ {
+  "name": "PrettyPrinter",
+  "code": "import io\nbuf = io.StringIO()\npp = pprint.PrettyPrinter(indent=2, width=30, stream=buf)\npp.pprint({'k': list(range(15))})\nout = buf.getvalue() + pp.pformat(('a', 'b' * 40)) + repr([pp.isreadable([1]), pp.isrecursive([1])])",
+  "want": "{ 'k': [ 0,\n         1,\n         2,\n         3,\n         4,\n         5,\n         6,\n         7,\n         8,\n         9,\n         10,\n         11,\n         12,\n         13,\n         14]}\n( 'a',\n  'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb')[True, False]"
+ },
+ {
+  "name": "PrettyPrinter depth",
+  "code": "pp = pprint.PrettyPrinter(depth=1)\nout = pp.pformat([[1, 2], {'a': 1}, (3,)])",
+  "want": "[[...], {...}, (...,)]"
+ },
+ {
+  "name": "expand dict",
+  "code": "out = pprint.pformat({'name': 'scriptling', 'tags': ['a', 'b', 'c'] * 6, 'meta': {'x': 1, 'y': [1, 2] * 20}}, expand=True, indent=4)",
+  "want": "{\n    'meta': {\n        'x': 1,\n        'y': [\n            1,\n            2,\n            1,\n            2,\n            1,\n            2,\n            1,\n            2,\n            1,\n            2,\n            1,\n            2,\n            1,\n            2,\n            1,\n            2,\n            1,\n            2,\n            1,\n            2,\n            1,\n            2,\n            1,\n            2,\n            1,\n            2,\n            1,\n            2,\n            1,\n            2,\n            1,\n            2,\n            1,\n            2,\n            1,\n            2,\n            1,\n            2,\n            1,\n            2,\n        ],\n    },\n    'name': 'scriptling',\n    'tags': [\n        'a',\n        'b',\n        'c',\n        'a',\n        'b',\n        'c',\n        'a',\n        'b',\n        'c',\n        'a',\n        'b',\n        'c',\n        'a',\n        'b',\n        'c',\n        'a',\n        'b',\n        'c',\n    ],\n}"
+ },
+ {
+  "name": "expand list",
+  "code": "out = pprint.pformat([list(range(30)), ('t',), 'short', {'k': 'v' * 80}], expand=True, indent=2)",
+  "want": "[\n  [\n    0,\n    1,\n    2,\n    3,\n    4,\n    5,\n    6,\n    7,\n    8,\n    9,\n    10,\n    11,\n    12,\n    13,\n    14,\n    15,\n    16,\n    17,\n    18,\n    19,\n    20,\n    21,\n    22,\n    23,\n    24,\n    25,\n    26,\n    27,\n    28,\n    29,\n  ],\n  ('t',),\n  'short',\n  {\n    'k': 'vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv',\n  },\n]"
+ },
+ {
+  "name": "expand long string",
+  "code": "out = pprint.pformat(['word ' * 30], expand=True, indent=4)",
+  "want": "[\n    'word word word word word word word word word word word word word word '\n    'word word word word word word word word word word word word word word '\n    'word word ',\n]"
+ },
+ {
+  "name": "dict views",
+  "code": "d = {'b%d' % i: i for i in range(15)}\nout = pprint.pformat([d.keys(), d.values(), d.items()])",
+  "want": "[dict_keys(['b0',\n  'b1',\n  'b10',\n  'b11',\n  'b12',\n  'b13',\n  'b14',\n  'b2',\n  'b3',\n  'b4',\n  'b5',\n  'b6',\n  'b7',\n  'b8',\n  'b9']),\n dict_values([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]),\n dict_items([('b0', 0),\n  ('b1', 1),\n  ('b10', 10),\n  ('b11', 11),\n  ('b12', 12),\n  ('b13', 13),\n  ('b14', 14),\n  ('b2', 2),\n  ('b3', 3),\n  ('b4', 4),\n  ('b5', 5),\n  ('b6', 6),\n  ('b7', 7),\n  ('b8', 8),\n  ('b9', 9)])]"
+ },
+ {
+  "name": "dict views short",
+  "code": "d = {'b': 1, 'a': 2}\nout = pprint.pformat(d.items()) + ' ' + pprint.pformat(d.keys()) + ' ' + pprint.pformat(d.values())",
+  "want": "dict_items([('a', 2), ('b', 1)]) dict_keys(['a', 'b']) dict_values([1, 2])"
+ },
+ {
+  "name": "ordered dict",
+  "code": "from collections import OrderedDict\nout = pprint.pformat(OrderedDict((k, 'v' * 20) for k in 'zyxwv'))",
+  "want": "OrderedDict([('z', 'vvvvvvvvvvvvvvvvvvvv'),\n             ('y', 'vvvvvvvvvvvvvvvvvvvv'),\n             ('x', 'vvvvvvvvvvvvvvvvvvvv'),\n             ('w', 'vvvvvvvvvvvvvvvvvvvv'),\n             ('v', 'vvvvvvvvvvvvvvvvvvvv')])"
+ },
+ {
+  "name": "ordered dict short",
+  "code": "from collections import OrderedDict\nout = pprint.pformat([OrderedDict(), OrderedDict(a=1)])",
+  "want": "[OrderedDict(), OrderedDict({'a': 1})]"
+ },
+ {
+  "name": "defaultdict",
+  "code": "from collections import defaultdict\nd = defaultdict(list)\nfor i in range(8):\n    d['key%d' % i].append('value' * i)\nout = pprint.pformat(d)",
+  "want": "defaultdict(<class 'list'>,\n            {'key0': [''],\n             'key1': ['value'],\n             'key2': ['valuevalue'],\n             'key3': ['valuevaluevalue'],\n             'key4': ['valuevaluevaluevalue'],\n             'key5': ['valuevaluevaluevaluevalue'],\n             'key6': ['valuevaluevaluevaluevaluevalue'],\n             'key7': ['valuevaluevaluevaluevaluevaluevalue']})"
+ },
+ {
+  "name": "counter",
+  "code": "from collections import Counter\nout = pprint.pformat(Counter('the quick brown fox jumps over the lazy dog'))",
+  "want": "Counter({' ': 8,\n         'o': 4,\n         'e': 3,\n         't': 2,\n         'h': 2,\n         'u': 2,\n         'r': 2,\n         'q': 1,\n         'i': 1,\n         'c': 1,\n         'k': 1,\n         'b': 1,\n         'w': 1,\n         'n': 1,\n         'f': 1,\n         'x': 1,\n         'j': 1,\n         'm': 1,\n         'p': 1,\n         's': 1,\n         'v': 1,\n         'l': 1,\n         'a': 1,\n         'z': 1,\n         'y': 1,\n         'd': 1,\n         'g': 1})"
+ },
+ {
+  "name": "deque",
+  "code": "from collections import deque\nout = pprint.pformat(deque(range(40))) + '\\n' + pprint.pformat(deque(range(40), maxlen=35))",
+  "want": "deque([0,\n       1,\n       2,\n       3,\n       4,\n       5,\n       6,\n       7,\n       8,\n       9,\n       10,\n       11,\n       12,\n       13,\n       14,\n       15,\n       16,\n       17,\n       18,\n       19,\n       20,\n       21,\n       22,\n       23,\n       24,\n       25,\n       26,\n       27,\n       28,\n       29,\n       30,\n       31,\n       32,\n       33,\n       34,\n       35,\n       36,\n       37,\n       38,\n       39])\ndeque([5,\n       6,\n       7,\n       8,\n       9,\n       10,\n       11,\n       12,\n       13,\n       14,\n       15,\n       16,\n       17,\n       18,\n       19,\n       20,\n       21,\n       22,\n       23,\n       24,\n       25,\n       26,\n       27,\n       28,\n       29,\n       30,\n       31,\n       32,\n       33,\n       34,\n       35,\n       36,\n       37,\n       38,\n       39],\n      maxlen=35)"
+ },
+ {
+  "name": "dataclass",
+  "code": "from dataclasses import dataclass, field\n@dataclass\nclass Point:\n    x: int\n    y: int\n    label: str = 'origin point with a long descriptive label'\n    tags: list = field(default_factory=list)\nout = pprint.pformat([Point(1, 2, tags=['a'] * 10), Point(3, 4)])",
+  "want": "[Point(x=1,\n       y=2,\n       label='origin point with a long descriptive label',\n       tags=['a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a']),\n Point(x=3, y=4, label='origin point with a long descriptive label', tags=[])]"
+ },
+ {
+  "name": "dataclass custom repr",
+  "code": "from dataclasses import dataclass\n@dataclass\nclass C:\n    a: int\n    def __repr__(self):\n        return 'C!' * 50\nout = pprint.pformat(C(1))",
+  "want": "C!C!C!C!C!C!C!C!C!C!C!C!C!C!C!C!C!C!C!C!C!C!C!C!C!C!C!C!C!C!C!C!C!C!C!C!C!C!C!C!C!C!C!C!C!C!C!C!C!C!"
+ },
+ {
+  "name": "exception values",
+  "code": "out = pprint.pformat([ValueError('bad thing happened'), KeyError('k')] * 3)",
+  "want": "[ValueError('bad thing happened'),\n KeyError('k'),\n ValueError('bad thing happened'),\n KeyError('k'),\n ValueError('bad thing happened'),\n KeyError('k')]"
+ },
+ {
+  "name": "errors",
+  "code": "res = []\nfor kw in [{'indent': -1}, {'width': 0}, {'depth': 0}, {'compact': True, 'expand': True}]:\n    try:\n        pprint.pformat(1, **kw)\n        res.append('ok')\n    except ValueError as e:\n        res.append(str(e))\nout = repr(res)",
+  "want": "['indent must be >= 0', 'width must be != 0', 'depth must be > 0', 'compact and expand are incompatible']"
+ },
+ {
+  "name": "negative width",
+  "code": "out = pprint.pformat([1, [2, 3]], width=-1)",
+  "want": "[1,\n [2,\n  3]]"
+ },
+ {
+  "name": "indent 0",
+  "code": "out = pprint.pformat({'a': list(range(30)), 'b': 'x'}, indent=0)",
+  "want": "{'a': [0,\n     1,\n     2,\n     3,\n     4,\n     5,\n     6,\n     7,\n     8,\n     9,\n     10,\n     11,\n     12,\n     13,\n     14,\n     15,\n     16,\n     17,\n     18,\n     19,\n     20,\n     21,\n     22,\n     23,\n     24,\n     25,\n     26,\n     27,\n     28,\n     29],\n'b': 'x'}"
+ },
+ {
+  "name": "compact nested",
+  "code": "out = pprint.pformat([list(range(10)) for _ in range(5)] + ['s' * 10] * 8, compact=True, width=40)",
+  "want": "[[0, 1, 2, 3, 4, 5, 6, 7, 8, 9],\n [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],\n [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],\n [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],\n [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],\n 'ssssssssss', 'ssssssssss',\n 'ssssssssss', 'ssssssssss',\n 'ssssssssss', 'ssssssssss',\n 'ssssssssss', 'ssssssssss']"
+ },
+ {
+  "name": "long key",
+  "code": "out = pprint.pformat({'k' * 70: [1, 2, 3, 4, 5, 6, 7, 8, 9]})",
+  "want": "{'kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk': [1,\n                                                                            2,\n                                                                            3,\n                                                                            4,\n                                                                            5,\n                                                                            6,\n                                                                            7,\n                                                                            8,\n                                                                            9]}"
+ },
+ {
+  "name": "string level 2 dict",
+  "code": "out = pprint.pformat({'a': 'aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm nnn ooo ppp qqq rrr sss'})",
+  "want": "{'a': 'aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm nnn ooo ppp qqq rrr '\n      'sss'}"
+ },
+ {
+  "name": "string trailing spaces",
+  "code": "out = pprint.pformat('a ' * 50 + '   ')",
+  "want": "('a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a '\n 'a a a a a a a a a a a a    ')"
+ },
+ {
+  "name": "mixed key types",
+  "code": "out = pprint.pformat({3: 'c', 'b': 2, 1: 'a', 'a': 0, None: 9}) + '\\n' + pprint.pformat({3: 'c' * 30, 'b': 2, 1: 'a' * 30, 'a': 0})",
+  "want": "{None: 9, 1: 'a', 3: 'c', 'a': 0, 'b': 2}\n{1: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',\n 3: 'cccccccccccccccccccccccccccccc',\n 'a': 0,\n 'b': 2}"
+ },
+ {
+  "name": "tuple keys",
+  "code": "out = pprint.pformat({(2, 'b'): 'x' * 30, (1, 'z'): 'y' * 30, (1, 'a'): 'z' * 30})",
+  "want": "{(1, 'a'): 'zzzzzzzzzzzzzzzzzzzzzzzzzzzzzz',\n (1, 'z'): 'yyyyyyyyyyyyyyyyyyyyyyyyyyyyyy',\n (2, 'b'): 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'}"
+ },
+ {
+  "name": "cjk string",
+  "code": "out = pprint.pformat(['漢字かなカナ 漢字かなカナ ' * 6])",
+  "want": "['漢字かなカナ 漢字かなカナ 漢字かなカナ 漢字かなカナ 漢字かなカナ 漢字かなカナ 漢字かなカナ 漢字かなカナ 漢字かなカナ 漢字かなカナ 漢字かなカナ '\n '漢字かなカナ ']"
+ },
+ {
+  "name": "exact width",
+  "code": "out = pprint.pformat(['a' * 74]) + '\\n' + pprint.pformat(['a' * 75]) + '\\n' + pprint.pformat(['a' * 76])",
+  "want": "['aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa']\n['aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa']\n['aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa']"
+ },
+ {
+  "name": "escapes in string",
+  "code": "out = pprint.pformat(\"tab\\there 'quoted' and \\\"double\\\" \" * 4)",
+  "want": "('tab\\there \\'quoted\\' and \"double\" tab\\there \\'quoted\\' and \"double\" tab\\t'\n 'here \\'quoted\\' and \"double\" tab\\there \\'quoted\\' and \"double\" ')"
+ },
+ {
+  "name": "nested empty",
+  "code": "out = pprint.pformat({'a': [], 'b': {}, 'c': (), 'd': [[]], 'e': 'x' * 60})",
+  "want": "{'a': [],\n 'b': {},\n 'c': (),\n 'd': [[]],\n 'e': 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'}"
+ },
+ {
+  "name": "instance default repr",
+  "code": "class Plain:\n    pass\nout = str(pprint.isreadable(Plain())) + ' ' + str(pprint.saferepr(Plain()).startswith('<'))",
+  "want": "False True"
+ },
+ {
+  "name": "list of dicts",
+  "code": "out = pprint.pformat([{'id': i, 'name': 'user%d' % i, 'email': 'user%d@example.com' % i} for i in range(3)])",
+  "want": "[{'email': 'user0@example.com', 'id': 0, 'name': 'user0'},\n {'email': 'user1@example.com', 'id': 1, 'name': 'user1'},\n {'email': 'user2@example.com', 'id': 2, 'name': 'user2'}]"
+ }
+]

@@ -94,6 +94,20 @@ func shallowCopy(obj object.Object) object.Object {
 			clone.SetField(k, v)
 			return true
 		})
+		if c, ok := o.NativeData.(object.NativeCloner); ok {
+			clone.NativeData = c.CloneNative() // a bytearray's bytes
+		}
+		// A dict or list subclass: its own dict or list of the same items.
+		switch items := o.BuiltinValue().(type) {
+		case *object.Dict:
+			d := object.NewDictSized(items.Len())
+			d.StoreFrom(items)
+			clone.NativeData = &object.BuiltinBase{Value: d}
+		case *object.List:
+			elems := append([]object.Object(nil), items.Elements...)
+			object.TrackSlice(elems)
+			clone.NativeData = &object.BuiltinBase{Value: &object.List{Elements: elems}}
+		}
 		return clone
 	default:
 		return obj // scalars are immutable
@@ -261,6 +275,17 @@ func deepCopyDepth(ctx context.Context, obj object.Object, memo map[object.Objec
 		}
 		result := object.NewInstance(v.Class)
 		memo[obj] = result
+		if c, ok := v.NativeData.(object.NativeCloner); ok {
+			result.NativeData = c.CloneNative() // a bytearray's bytes
+		}
+		// A dict or list subclass: deep-copy its items.
+		if items := v.BuiltinValue(); items != nil {
+			copied := deepCopyDepth(ctx, items, memo, depth-1)
+			if isCopyFailure(copied) {
+				return copied
+			}
+			result.NativeData = &object.BuiltinBase{Value: copied}
+		}
 		var errCopy object.Object
 		v.RangeFields(func(k string, val object.Object) bool {
 			copied := deepCopyDepth(ctx, val, memo, depth-1)

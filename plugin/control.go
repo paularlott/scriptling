@@ -274,10 +274,14 @@ Returns the normalised library name (e.g. "plugin.widgets"); the short form
 				if errObj != nil {
 					return errObj
 				}
+				var modules []string
+				if client, ok := manager.Get(NormalizeLibraryName(name)); ok && client != nil {
+					modules = client.OwnedModules()
+				}
 				if err := manager.Unload(name); err != nil {
 					return pluginErr(err.Error())
 				}
-				unregisterClientLibrary(unregistrar, NormalizeLibraryName(name))
+				unregisterClientLibrary(unregistrar, NormalizeLibraryName(name), modules)
 				return &object.Null{}
 			},
 			HelpText: "unload(name) - Close a loaded executable and remove it from the registry.",

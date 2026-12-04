@@ -556,7 +556,7 @@ KEY SYNTAX RULES:
 - Use True/False (capitalized), None for null
 - Use elif (not else if)
 - 4-space indentation for blocks
-- No nested classes, no multiple inheritance, no generators/yield
+- Single inheritance only (class Color(str, Enum) also works); nested classes and generators/yield are supported
 
 HTTP & JSON:
 - HTTP response is an object: response.status_code, response.text, response.headers; response.json() parses the body as JSON

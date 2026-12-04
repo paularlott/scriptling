@@ -24,6 +24,7 @@ type compiledInEntry struct {
 	name        string
 	description string
 	build       CompiledInBuild
+	modules     []ModuleSchema
 }
 
 var (
@@ -35,7 +36,10 @@ var (
 // in build-tag-guarded files (e.g. //go:build plugin_sqlite), so a binary
 // only carries the plugins its build flags selected. Registering the same
 // name twice panics: it means two tagged files disagree.
-func RegisterCompiledIn(name, description string, build CompiledInBuild) {
+//
+// modules are the plugin's companion script modules (see Schema.Modules),
+// registered beside it under names still free, as an external plugin's are.
+func RegisterCompiledIn(name, description string, build CompiledInBuild, modules ...ModuleSchema) {
 	compiledInMu.Lock()
 	defer compiledInMu.Unlock()
 	for _, entry := range compiledInComps {
@@ -43,7 +47,7 @@ func RegisterCompiledIn(name, description string, build CompiledInBuild) {
 			panic("plugin: compiled-in plugin " + name + " registered twice")
 		}
 	}
-	compiledInComps = append(compiledInComps, compiledInEntry{name: name, description: description, build: build})
+	compiledInComps = append(compiledInComps, compiledInEntry{name: name, description: description, build: build, modules: modules})
 }
 
 // CompiledInNames returns the sorted names of all registered compiled-in
@@ -96,6 +100,7 @@ func registerCompiledIn(registrar Registrar, policy *Policy) {
 		if name := publicModuleName(lib.Name()); name != "" {
 			_ = scriptRegistrar.RegisterScriptLibrary(name, script)
 		}
+		registerModules(registrar, scriptRegistrar, entry.modules)
 	}
 }
 

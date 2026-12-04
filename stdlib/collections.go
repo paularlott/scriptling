@@ -772,6 +772,7 @@ Example:
 				Name:      typename.StringValue(),
 				Methods:   methods,
 				BaseClass: namedTupleBase,
+				Mutable:   true,
 			}
 
 			return ntClass

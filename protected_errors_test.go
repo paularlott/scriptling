@@ -154,3 +154,91 @@ func indentBy(s, prefix string) string {
 	}
 	return strings.Join(lines, "\n") + "\n"
 }
+
+// Only a refusal by the security policy is protected. A PermissionError from
+// the operating system (a directory the process may not read) and one the
+// script raises itself are ordinary exceptions, caught as in Python.
+func TestOSPermissionErrorIsCatchable(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can read a directory with no permissions")
+	}
+	allowed := t.TempDir()
+	locked := filepath.Join(allowed, "locked")
+	if err := os.Mkdir(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(locked, 0o755) })
+
+	run := func(t *testing.T, code string) *Scriptling {
+		t.Helper()
+		p := New()
+		stdlib.RegisterAll(p)
+		filesystem.RegisterOS(p, []string{allowed})
+		if _, err := p.Eval("import os\n" + code); err != nil {
+			t.Fatalf("an operating-system PermissionError should be catchable: %v", err)
+		}
+		return p
+	}
+
+	for name, s := range swallowers {
+		t.Run(name, func(t *testing.T) {
+			p := run(t, wrapIn(s, `os.listdir("`+locked+`")`))
+			if v, _ := p.GetVar("survived"); v != true {
+				t.Fatal("the script did not continue past an operating-system PermissionError")
+			}
+		})
+	}
+	for _, clause := range []string{"PermissionError", "OSError", "Exception"} {
+		t.Run("except "+clause, func(t *testing.T) {
+			p := run(t, `
+caught = ""
+try:
+    os.listdir("`+locked+`")
+except `+clause+` as e:
+    caught = type(e).__name__ + ":" + str(isinstance(e, OSError))
+`)
+			if v, _ := p.GetVar("caught"); v != "PermissionError:True" {
+				t.Fatalf("caught = %v, want PermissionError:True", v)
+			}
+		})
+	}
+	t.Run("raised by the script", func(t *testing.T) {
+		p := run(t, `
+caught = False
+try:
+    raise PermissionError("not yours")
+except OSError:
+    caught = True
+`)
+		if v, _ := p.GetVar("caught"); v != true {
+			t.Fatal("a PermissionError raised by the script should be caught by except OSError")
+		}
+	})
+}
+
+// A policy refusal is still protected from the except clauses that name it.
+func TestSecurityRefusalNotCaughtByName(t *testing.T) {
+	allowed := t.TempDir()
+	outside := t.TempDir()
+	for _, clause := range []string{"PermissionError", "OSError", "Exception", "BaseException"} {
+		t.Run(clause, func(t *testing.T) {
+			p := New()
+			stdlib.RegisterAll(p)
+			filesystem.RegisterOS(p, []string{allowed})
+			_, err := p.Eval(`import os
+survived = False
+try:
+    os.listdir("` + outside + `")
+except ` + clause + `:
+    pass
+survived = True
+`)
+			if err == nil || !strings.Contains(err.Error(), "outside allowed directories") {
+				t.Fatalf("expected the refusal to end the script, got: %v", err)
+			}
+			if v, _ := p.GetVar("survived"); v == true {
+				t.Fatalf("except %s swallowed a security refusal", clause)
+			}
+		})
+	}
+}

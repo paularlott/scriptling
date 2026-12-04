@@ -177,7 +177,7 @@ func pyStrftime(t time.Time, format string, zm zoneMode) string {
 			switch zm {
 			case zoneAware:
 				if k, ok := awareKey(t.Location()); ok {
-					b.WriteString(tzDisplayName(k))
+					b.WriteString(tzNameAt(k, t))
 				}
 			case zoneLocal:
 				name, _ := t.Zone()
@@ -546,11 +546,7 @@ func strptimeDatetime(r *strptimeResult) (time.Time, object.Object) {
 		if r.offset <= -86400 || r.offset >= 86400 {
 			return time.Time{}, errors.NewValueError("offset must be a timedelta strictly between -timedelta(hours=24) and timedelta(hours=24)")
 		}
-		k := tzKey{offset: r.offset}
-		if r.tzname != "" {
-			k.name = r.tzname
-		}
-		loc = tzLocation(k)
+		loc = tzLocation(r.offset, r.tzname)
 	}
 	f := datetimeFields{r.year, r.month, r.day, r.hour, r.minute, r.second, r.micro}
 	return f.time(loc)

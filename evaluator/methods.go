@@ -502,7 +502,7 @@ func callDictMethod(ctx context.Context, dict *object.Dict, method string, args 
 		// The positional argument (another dict or an iterable of pairs)
 		// first, then the keywords, which win, as in Python.
 		if len(args) == 1 {
-			switch other := args[0].(type) {
+			switch other := object.UnwrapBuiltin(args[0]).(type) {
 			case *object.Dict:
 				if errObj := checkDictMerge(dict, other); errObj != nil {
 					return errObj
@@ -1460,8 +1460,11 @@ func callStringMethod(ctx context.Context, str *object.String, method string, ar
 		for i, elem := range elements {
 			// Elements convert with str() semantics: instances dispatch
 			// __str__ and exceptions use their message (a raise propagates
-			// from renderFormatArg); plain strings are used as-is.
-			if inst, isInst := elem.(*object.Instance); isInst {
+			// from renderFormatArg); plain strings are used as-is, as
+			// are str enum members (str subclass instances).
+			if v, ok := valueMember(elem); ok && v.Type() == object.STRING_OBJ {
+				parts[i] = v.(*object.String).StringValue()
+			} else if inst, isInst := elem.(*object.Instance); isInst {
 				rendered, rerr := strInstanceChecked(ctx, inst, env)
 				if rerr != nil {
 					return rerr

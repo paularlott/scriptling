@@ -26,13 +26,15 @@ const (
 	ErrPanic              = "script panic"
 )
 
-// NewPermissionError creates a PermissionError exception that bypasses try/except
+// NewPermissionError creates the PermissionError for a refusal by the host's
+// security policy. It bypasses try/except: the script cannot swallow it.
 func NewPermissionError(format string, args ...interface{}) *object.Exception {
 	return &object.Exception{
 		Message:       fmt.Sprintf(format, args...),
 		ExceptionType: object.ExceptionTypePermissionError,
 		// Security violations always unwind the stack; they are a raise.
-		Raised: true,
+		Raised:   true,
+		Security: true,
 	}
 }
 

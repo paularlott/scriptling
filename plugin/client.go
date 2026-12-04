@@ -1150,6 +1150,10 @@ type Client struct {
 	path     string
 	metadata Metadata
 
+	// ownedModules are the companion modules (Schema.Modules) this client
+	// registered, so unloading it removes those and no name it did not take.
+	ownedModules []string
+
 	handshakeDone bool
 
 	// policy is the host security context sent with the handshake. Set once

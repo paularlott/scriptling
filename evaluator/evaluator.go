@@ -2236,7 +2236,7 @@ func evalIdentifier(node *ast.Identifier, env *object.Environment) object.Object
 	if builtin, ok := builtins[node.Value()]; ok {
 		return builtin
 	}
-	if node.Value() == "Ellipsis" {
+	if name := node.Value(); name == ast.EllipsisName || name == "Ellipsis" {
 		return ellipsisValue
 	}
 	if node.Value() == "NotImplemented" {
@@ -2495,6 +2495,9 @@ func assignIndexValue(ctx context.Context, isDotAccess bool, obj, index, value o
 		return raisedAssignmentError(object.ExceptionTypeTypeError, "attribute name must be string")
 	case *object.Class:
 		if key, ok := index.(*object.String); ok {
+			if !o.Mutable {
+				return immutableTypeError(key.StringValue(), o.Name)
+			}
 			o.Methods[key.StringValue()] = value
 			o.InvalidateLookupCache()
 			return nil
@@ -2581,8 +2584,10 @@ func builtinAttributeAssignError(obj, index object.Object) error {
 		if typeName == "" {
 			typeName, _ = exceptionClassName(b)
 		}
-		return raisedAssignmentError(object.ExceptionTypeTypeError,
-			fmt.Sprintf("cannot set '%s' attribute of immutable type '%s'", name, typeName))
+		if n, ok := b.Attributes["__name__"].(*object.String); ok && typeName == "" {
+			typeName = n.StringValue()
+		}
+		return immutableTypeError(name, typeName)
 	}
 	if hasBuiltinMethod(obj.Type(), name) {
 		return raisedAssignmentError(object.ExceptionTypeAttributeError,
@@ -2590,6 +2595,14 @@ func builtinAttributeAssignError(obj, index object.Object) error {
 	}
 	return raisedAssignmentError(object.ExceptionTypeAttributeError,
 		fmt.Sprintf("'%s' object has no attribute '%s'", getTypeName(obj), name))
+}
+
+// immutableTypeError is the TypeError for setting or deleting an attribute
+// of a type scripts cannot change (int.x = 1, or a class built in Go), as
+// in Python.
+func immutableTypeError(name, typeName string) error {
+	return raisedAssignmentError(object.ExceptionTypeTypeError,
+		fmt.Sprintf("cannot set '%s' attribute of immutable type '%s'", name, typeName))
 }
 
 // tryEvalFastBuiltinCall handles fast-path builtin calls (len, type, str, etc.).
@@ -2627,6 +2640,7 @@ func createInstanceKw(ctx context.Context, class *object.Class, args []object.Ob
 		return abstractInstantiationError(class)
 	}
 	instance := object.NewInstance(class)
+	initBuiltinBase(instance)
 
 	// Call __init__ if it exists, walking the base class chain
 	var initMethod object.Object
@@ -2642,7 +2656,7 @@ func createInstanceKw(ctx context.Context, class *object.Class, args []object.Ob
 			if len(kw.names) > 0 {
 				keywords = object.NewKwargsFrom(kw.names, kw.values)
 			}
-			return enumFunctional(class, args, keywords)
+			return enumFunctional(ctx, class, args, keywords)
 		}
 		// As in Python: a class with no __init__ anywhere in its bases takes
 		// no arguments.
@@ -4204,6 +4218,17 @@ func evalFromImportStandard(ctx context.Context, fis *ast.FromImportStatement, m
 		}
 	}
 
+	if fis.Star {
+		bound, errObj := bindStarImport(moduleObj, moduleName, env)
+		if errObj != nil {
+			return errObj
+		}
+		if !wasPresent && !bound[moduleName] {
+			env.Delete(moduleName)
+		}
+		return NULL
+	}
+
 	// Now extract the requested names from the module and bind them
 	for i, name := range fis.Names {
 		var value object.Object
@@ -4280,6 +4305,79 @@ func evalFromImportStandard(ctx context.Context, fis *ast.FromImportStatement, m
 	}
 
 	return NULL
+}
+
+// bindStarImport binds the public names of a module for "from X import *": the
+// names in its __all__ when it has one, otherwise every name that does not
+// start with an underscore. It returns the names bound.
+func bindStarImport(moduleObj object.Object, moduleName string, env *object.Environment) (map[string]bool, object.Object) {
+	if env.GetGlobal() != env {
+		return nil, errors.NewSyntaxError("import * only allowed at module level")
+	}
+	members := map[string]object.Object{}
+	var order []string
+	add := func(name string, value object.Object) {
+		if _, dup := members[name]; !dup {
+			order = append(order, name)
+		}
+		members[name] = value
+	}
+	switch m := moduleObj.(type) {
+	case *object.Dict:
+		for _, pair := range m.All() {
+			if name, err := pair.Key.AsString(); err == nil {
+				add(name, pair.Value)
+			}
+		}
+	case *object.Library:
+		for name, fn := range m.Functions() {
+			add(name, fn)
+		}
+		for name, c := range m.Constants() {
+			add(name, c)
+		}
+	case *object.Instance:
+		m.RangeFields(func(name string, value object.Object) bool {
+			add(name, value)
+			return true
+		})
+	default:
+		return nil, errors.NewImportErrorTagged("%s: '%s' is not a module", errors.ErrImportError, moduleName)
+	}
+
+	var names []string
+	if all, ok := members["__all__"]; ok {
+		list, errObj := all.AsList()
+		if errObj != nil {
+			return nil, errors.NewTypeErrorTagged("%s.__all__ must be a list or tuple of names", moduleName)
+		}
+		for _, item := range list {
+			name, errObj := item.AsString()
+			if errObj != nil {
+				return nil, errors.NewTypeErrorTagged("%s.__all__ must contain only strings", moduleName)
+			}
+			if _, ok := members[name]; !ok {
+				return nil, errors.NewAttributeErrorTagged("module '%s' has no attribute '%s'", moduleName, name)
+			}
+			names = append(names, name)
+		}
+	} else {
+		for _, name := range order {
+			if !strings.HasPrefix(name, "_") {
+				names = append(names, name)
+			}
+		}
+	}
+	bound := make(map[string]bool, len(names))
+	for _, name := range names {
+		value := members[name]
+		env.Set(name, value)
+		if _, ok := value.(*object.Dict); ok {
+			env.MarkImportedBinding(name)
+		}
+		bound[name] = true
+	}
+	return bound, nil
 }
 
 func evalInOperator(ctx context.Context, left, right object.Object, env *object.Environment) object.Object {
@@ -4626,18 +4724,20 @@ func applyFinallyResult(result, finallyResult object.Object) object.Object {
 }
 
 // applyProtectedFinallyResult runs cleanup for exceptions that must not be
-// caught or replaced: SystemExit and PermissionError. Whatever the finally
+// caught or replaced: SystemExit and security refusals. Whatever the finally
 // block does, the protected exception keeps propagating — letting a raise in
 // finally replace it would give a handler the chance to swallow an exit or a
 // security refusal.
 // isProtected reports whether result must pass every except clause and
-// __exit__ untouched: SystemExit and PermissionError (security violations are
-// not for scripts to swallow), and the errors that end the run (timeout,
+// __exit__ untouched: SystemExit and security refusals (a PermissionError made
+// by errors.NewPermissionError; scripts may not swallow a policy refusal, but
+// an operating-system PermissionError is caught as in Python), and the errors
+// that end the run (timeout,
 // cancellation, memory-limit stop), after which a handler would only let the
 // script keep running.
 func isProtected(result object.Object) bool {
 	if exc, ok := result.(*object.Exception); ok {
-		return exc.IsSystemExit() || exc.IsPermissionError()
+		return exc.IsSystemExit() || exc.IsSecurityRefusal()
 	}
 	return errors.IsRunStop(result)
 }
@@ -4896,6 +4996,7 @@ var exceptionParents = map[string]string{
 	"FileExistsError":                     "OSError",
 	"IsADirectoryError":                   "OSError",
 	"NotADirectoryError":                  "OSError",
+	"PermissionError":                     "OSError",
 	"TimeoutError":                        "OSError",
 	"ConnectionError":                     "OSError",
 	"ModuleNotFoundError":                 "ImportError",
@@ -5250,6 +5351,9 @@ func deleteFromExpression(ctx context.Context, expr ast.Expression, env *object.
 			if !ok {
 				return raisedAssignmentError(object.ExceptionTypeTypeError, "attribute name must be string")
 			}
+			if !o.Mutable {
+				return immutableTypeError(key.StringValue(), o.Name)
+			}
 			if _, exists := o.Methods[key.StringValue()]; !exists {
 				return &assignmentExceptionError{ex: attributeError(o, key.StringValue()).(*object.Exception)}
 			}
@@ -5333,6 +5437,21 @@ func assignToSliceExpression(ctx context.Context, target *ast.SliceExpression, v
 		return objectToAssignError(errObj)
 	}
 
+	// An instance's __setitem__ gets the value as given.
+	if o, ok := obj.(*object.Instance); ok {
+		if setitem, ok := o.Class.Methods["__setitem__"]; ok {
+			result := applyFunctionWithContext(ctx, setitem, []object.Object{obj, sliceObj, value}, object.Kwargs{}, nil)
+			if object.IsError(result) {
+				return &objectError{err: result.(*object.Error)}
+			}
+			if isRaised(result) {
+				return &assignmentExceptionError{ex: result.(*object.Exception)}
+			}
+			return nil
+		}
+		return raisedAssignmentError(object.ExceptionTypeTypeError, fmt.Sprintf("'%s' object does not support item assignment", getTypeName(obj)))
+	}
+
 	var values []object.Object
 	switch v := value.(type) {
 	case *object.List:
@@ -5345,6 +5464,15 @@ func assignToSliceExpression(ctx context.Context, target *ast.SliceExpression, v
 
 	switch o := obj.(type) {
 	case *object.List:
+		return assignListSlice(o, sliceObj, values)
+	default:
+		return raisedAssignmentError(object.ExceptionTypeTypeError, fmt.Sprintf("'%s' object does not support item assignment", getTypeName(obj)))
+	}
+}
+
+// assignListSlice splices values into a list at a slice, as l[a:b] = values.
+func assignListSlice(o *object.List, sliceObj *object.Slice, values []object.Object) error {
+	{
 		var step int64 = 1
 		hasStep := sliceObj.Step != nil
 		if hasStep {
@@ -5379,20 +5507,6 @@ func assignToSliceExpression(ctx context.Context, target *ast.SliceExpression, v
 			o.Elements[pos] = values[i]
 		}
 		return nil
-	case *object.Instance:
-		if setitem, ok := o.Class.Methods["__setitem__"]; ok {
-			result := applyFunctionWithContext(ctx, setitem, []object.Object{obj, sliceObj, value}, object.Kwargs{}, nil)
-			if object.IsError(result) {
-				return &objectError{err: result.(*object.Error)}
-			}
-			if isRaised(result) {
-				return &assignmentExceptionError{ex: result.(*object.Exception)}
-			}
-			return nil
-		}
-		return raisedAssignmentError(object.ExceptionTypeTypeError, fmt.Sprintf("'%s' object does not support item assignment", getTypeName(obj)))
-	default:
-		return raisedAssignmentError(object.ExceptionTypeTypeError, fmt.Sprintf("'%s' object does not support item assignment", getTypeName(obj)))
 	}
 }
 

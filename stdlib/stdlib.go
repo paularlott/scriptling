@@ -41,6 +41,13 @@ const (
 	BisectLibraryName      = "bisect"
 	HeapqLibraryName       = "heapq"
 	DecimalLibraryName     = "decimal"
+	ASTLibraryName         = "ast"
+	StructLibraryName      = "struct"
+	ZoneinfoLibraryName    = "zoneinfo"
+	XMLEtreeLibraryName    = "xml.etree"
+	ElementTreeLibraryName = "xml.etree.ElementTree"
+	PprintLibraryName      = "pprint"
+	TracebackLibraryName   = "traceback"
 )
 
 // RegisterAll registers all standard libraries
@@ -84,6 +91,13 @@ func RegisterAll(p interface{ RegisterLibrary(*object.Library) }) {
 	p.RegisterLibrary(BisectLibrary)
 	p.RegisterLibrary(HeapqLibrary)
 	p.RegisterLibrary(DecimalLibrary)
+	p.RegisterLibrary(ASTLibrary)
+	p.RegisterLibrary(StructLibrary)
+	p.RegisterLibrary(ZoneinfoLibrary)
+	p.RegisterLibrary(XMLEtreeLibrary)
+	p.RegisterLibrary(ElementTreeLibrary)
+	p.RegisterLibrary(PprintLibrary)
+	p.RegisterLibrary(TracebackLibrary)
 }
 
 // LibraryNames returns the names of every library RegisterAll registers, in

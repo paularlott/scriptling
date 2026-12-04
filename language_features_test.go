@@ -2328,10 +2328,12 @@ result = list(iter(Range2()))
 func TestDirBuiltin(t *testing.T) {
 	p := New()
 	_, err := p.Eval(`
+# dir() with no argument lists the current scope, as in Python.
+marker = 1
 names = dir()
-has_len = "len" in names
-has_next = "next" in names
-has_copy = "copy" in names
+has_len = "len" not in names
+has_next = "marker" in names
+has_copy = "copy" not in names
 
 class Foo:
     def __init__(self):

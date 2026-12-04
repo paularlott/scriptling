@@ -7,6 +7,7 @@ package relational
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"runtime"
 	"sync"
@@ -14,19 +15,196 @@ import (
 	"time"
 
 	"github.com/paularlott/scriptling/conversion"
+	"github.com/paularlott/scriptling/libutil"
 	"github.com/paularlott/scriptling/object"
 )
+
+// RowScanner reads the rows of one query into a reused slice of raw driver
+// values. It is the one row reader the database plugins share: Cursor
+// streams with it, Connection.query drains rows into dicts with it, and
+// ScanAll drains them into column-ordered lists (the sqlite3 module).
+type RowScanner struct {
+	rows        *sql.Rows
+	columns     []string
+	receptacles []any
+	raw         []any
+}
+
+// NewRowScanner wraps an open *sql.Rows. On error the rows are closed.
+func NewRowScanner(rows *sql.Rows) (*RowScanner, error) {
+	columns, err := rows.Columns()
+	if err != nil {
+		_ = rows.Close()
+		return nil, fmt.Errorf("columns: %w", err)
+	}
+	raw := make([]any, len(columns))
+	receptacles := make([]any, len(columns))
+	for i := range raw {
+		receptacles[i] = &raw[i]
+	}
+	return &RowScanner{rows: rows, columns: columns, receptacles: receptacles, raw: raw}, nil
+}
+
+// Columns returns the result's column names in order, duplicates kept.
+func (s *RowScanner) Columns() []string { return s.columns }
+
+// Next scans the next row into Raw. It returns false at the end of the rows,
+// with the error that ended them if the driver failed mid-stream: Next()
+// alone cannot tell a dropped connection from a short result set.
+func (s *RowScanner) Next() (bool, error) {
+	if !s.rows.Next() {
+		if err := s.rows.Err(); err != nil {
+			return false, fmt.Errorf("read: %w", err)
+		}
+		return false, nil
+	}
+	if err := s.rows.Scan(s.receptacles...); err != nil {
+		return false, fmt.Errorf("scan: %w", err)
+	}
+	return true, nil
+}
+
+// Raw returns the current row's driver values. The slice is reused by the
+// next call to Next.
+func (s *RowScanner) Raw() []any { return s.raw }
+
+// Close releases the rows; safe to call repeatedly.
+func (s *RowScanner) Close() error { return s.rows.Close() }
+
+// dict returns the current row as a dict of script-visible values.
+func (s *RowScanner) dict() map[string]any {
+	row := make(map[string]any, len(s.columns))
+	for i, column := range s.columns {
+		row[column] = ConvertValue(s.raw[i])
+	}
+	return row
+}
+
+// ScanAll drains rows into column-ordered rows (each a []any, ready for
+// conversion.FromGo), passing every value through convert, and closes them.
+// The rows are charged to the calling interpreter's memory budget as they
+// are read (see drain).
+func ScanAll(ctx context.Context, rows *sql.Rows, convert func(any) any) ([]string, []any, error) {
+	s, err := NewRowScanner(rows)
+	if err != nil {
+		return nil, nil, err
+	}
+	data, err := s.drain(ctx, func() any {
+		row := make([]any, len(s.raw))
+		for i, v := range s.raw {
+			row[i] = convert(v)
+		}
+		return row
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return s.columns, data, nil
+}
+
+// scanRows drains an already-executed statement into row dicts.
+func scanRows(ctx context.Context, rows *sql.Rows) ([]any, error) {
+	s, err := NewRowScanner(rows)
+	if err != nil {
+		return nil, err
+	}
+	return s.drain(ctx, func() any { return s.dict() })
+}
+
+// drain reads every remaining row, building each with build, and closes the
+// rows. A materialised result is Go memory the interpreter never sees until
+// it is converted, so each row is charged to the call's native budget as it
+// is built: an over-limit result stops with the interpreter's MemoryError
+// (or its cancellation) instead of exhausting the process. Where the
+// context carries no memory limit (the external plugin process) the budget
+// only watches for cancellation.
+func (s *RowScanner) drain(ctx context.Context, build func() any) ([]any, error) {
+	defer s.Close()
+	budget := libutil.NewNativeBudget(ctx, "query result")
+	results := make([]any, 0)
+	for {
+		ok, err := s.Next()
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			return results, nil
+		}
+		row := build()
+		if errObj := budget.Add(rowBytes(row)); errObj != nil {
+			return nil, &LimitError{Obj: errObj}
+		}
+		results = append(results, row)
+	}
+}
+
+// Rough per-value costs for rowBytes: an interface slot, and the map entry
+// a dict row adds on top of it.
+const (
+	valueOverhead    = 16
+	mapEntryOverhead = 48
+)
+
+// rowBytes estimates the memory a built row holds: its values, their string
+// and blob payloads, and its slice or map. An estimate is enough; it only
+// has to grow with the result.
+func rowBytes(v any) int {
+	switch x := v.(type) {
+	case string:
+		return valueOverhead + len(x)
+	case []byte:
+		return valueOverhead + len(x)
+	case []any:
+		n := valueOverhead
+		for _, el := range x {
+			n += rowBytes(el)
+		}
+		return n
+	case map[string]any:
+		n := valueOverhead
+		for k, el := range x {
+			n += mapEntryOverhead + len(k) + rowBytes(el)
+		}
+		return n
+	}
+	return valueOverhead
+}
+
+// LimitError carries an interpreter limit (a MemoryError, a timeout or a
+// cancellation) out of the row reader, so callers raise it as the
+// interpreter's own error rather than as a database failure.
+type LimitError struct {
+	Obj object.Object
+}
+
+func (e *LimitError) Error() string {
+	if errObj, ok := e.Obj.(*object.Error); ok {
+		return errObj.Message
+	}
+	return e.Obj.Inspect()
+}
+
+// ScriptResult hands a materialised result back to a script: the rows, or
+// the limit error object itself so it raises with its own exception type, or
+// a plain error.
+func ScriptResult(rows any, err error) (any, error) {
+	var limit *LimitError
+	if errors.As(err, &limit) {
+		return limit.Obj, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return rows, nil
+}
 
 // Cursor streams rows from one query without materialising the result.
 // A single consumer drains it: next() returns each row as a dict, then None
 // forever once exhausted. close() releases the underlying rows; __del__
 // makes abandoned cursors release them too.
 type Cursor struct {
-	rows        *sql.Rows
-	columns     []string
-	receptacles []any
-	raw         []any
-	done        bool
+	scan *RowScanner
+	done bool
 	// onRelease, when set, runs exactly once when the rows are released —
 	// the connection-held bookkeeping for single-connection databases.
 	onRelease func()
@@ -45,26 +223,16 @@ func CursorClass() *object.ClassBuilder {
 		if self.done {
 			return &object.Null{}
 		}
-		if !self.rows.Next() {
-			// Next()==false is either a clean EOF or the driver dying
-			// mid-stream; without the Err() check a connection drop would
-			// look like a normal, short result set.
-			if err := self.rows.Err(); err != nil {
-				self.finish()
-				return &object.Error{Message: fmt.Sprintf("cursor read: %v", err)}
-			}
+		ok, err := self.scan.Next()
+		if err != nil {
+			self.finish()
+			return &object.Error{Message: "cursor " + err.Error()}
+		}
+		if !ok {
 			self.finish()
 			return &object.Null{}
 		}
-		if err := self.rows.Scan(self.receptacles...); err != nil {
-			self.finish()
-			return &object.Error{Message: fmt.Sprintf("cursor scan: %v", err)}
-		}
-		row := make(map[string]any, len(self.columns))
-		for i, column := range self.columns {
-			row[column] = convertValue(self.raw[i])
-		}
-		return conversion.FromGo(row)
+		return conversion.FromGo(self.scan.dict())
 	}, `next() -> dict | null
 
 The next row as a dict keyed by column name, or null when the cursor
@@ -94,7 +262,7 @@ func (c *Cursor) release() {
 func (c *Cursor) finish() {
 	if !c.done {
 		c.done = true
-		_ = c.rows.Close()
+		_ = c.scan.Close()
 		if c.onRelease != nil {
 			c.onRelease()
 		}
@@ -103,46 +271,11 @@ func (c *Cursor) finish() {
 
 // newCursor wraps an open *sql.Rows in a Cursor instance.
 func newCursor(rows *sql.Rows) (*Cursor, error) {
-	columns, err := rows.Columns()
-	if err != nil {
-		_ = rows.Close()
-		return nil, fmt.Errorf("columns: %w", err)
-	}
-	raw := make([]any, len(columns))
-	receptacles := make([]any, len(columns))
-	for i := range raw {
-		receptacles[i] = &raw[i]
-	}
-	return &Cursor{
-		rows:        rows,
-		columns:     columns,
-		receptacles: receptacles,
-		raw:         raw,
-	}, nil
-}
-
-// scanRows drains an already-executed statement into row dicts.
-func scanRows(rows *sql.Rows) ([]any, error) {
-	cursor, err := newCursor(rows)
+	s, err := NewRowScanner(rows)
 	if err != nil {
 		return nil, err
 	}
-	defer cursor.finish()
-	results := make([]any, 0)
-	for cursor.rows.Next() {
-		if err := cursor.rows.Scan(cursor.receptacles...); err != nil {
-			return nil, fmt.Errorf("scan: %w", err)
-		}
-		row := make(map[string]any, len(cursor.columns))
-		for i, column := range cursor.columns {
-			row[column] = convertValue(cursor.raw[i])
-		}
-		results = append(results, row)
-	}
-	if err := cursor.rows.Err(); err != nil {
-		return nil, fmt.Errorf("read: %w", err)
-	}
-	return results, nil
+	return &Cursor{scan: s}, nil
 }
 
 // execInfo shapes the dict every execute() returns. Postgres has no
@@ -201,8 +334,8 @@ func ConnectionClass(constructor interface{}) *object.ClassBuilder {
 	transactionClass := TransactionClass().Build()
 	cb := object.NewClassBuilder("Connection")
 	cb.Constructor(constructor)
-	cb.MethodWithHelp("query", func(self *Conn, ctx context.Context, query string, params ...any) ([]any, error) {
-		return self.query(ctx, query, params)
+	cb.MethodWithHelp("query", func(self *Conn, ctx context.Context, query string, params ...any) (any, error) {
+		return ScriptResult(self.query(ctx, query, params))
 	}, `query(sql, *params) -> list[dict]
 
 Execute a SELECT-style statement and return every row as a dict keyed by
@@ -295,7 +428,7 @@ func TransactionClass() *object.ClassBuilder {
 	cb.Constructor(func(kwargs object.Kwargs) (*Tx, error) {
 		return nil, fmt.Errorf("transactions come from conn.begin()")
 	})
-	cb.MethodWithHelp("query", func(self *Tx, ctx context.Context, query string, params ...any) ([]any, error) {
+	cb.MethodWithHelp("query", func(self *Tx, ctx context.Context, query string, params ...any) (any, error) {
 		self.mu.Lock()
 		defer self.mu.Unlock()
 		if self.done {
@@ -305,7 +438,7 @@ func TransactionClass() *object.ClassBuilder {
 		if err != nil {
 			return nil, fmt.Errorf("query: %w", err)
 		}
-		return scanRows(rows)
+		return ScriptResult(scanRows(ctx, rows))
 	}, `query(sql, *params) -> list[dict]
 
 Execute a SELECT-style statement inside the transaction and return every
@@ -415,7 +548,7 @@ func (c *Conn) query(ctx context.Context, query string, params []any) ([]any, er
 	if err != nil {
 		return nil, fmt.Errorf("query: %w", err)
 	}
-	return scanRows(rows)
+	return scanRows(ctx, rows)
 }
 
 func (c *Conn) execute(ctx context.Context, query string, params []any) (map[string]any, error) {
@@ -429,10 +562,10 @@ func (c *Conn) execute(ctx context.Context, query string, params []any) (map[str
 	return execInfo(result), nil
 }
 
-// convertValue maps driver values onto script-visible ones. []byte (how
+// ConvertValue maps driver values onto script-visible ones. []byte (how
 // drivers hand back text) becomes string; times become RFC3339 strings;
 // anything exotic falls back to its string form.
-func convertValue(value any) any {
+func ConvertValue(value any) any {
 	switch v := value.(type) {
 	case nil:
 		return nil

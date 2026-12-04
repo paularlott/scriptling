@@ -60,8 +60,12 @@ func getTimeFromInstance(instance *object.Instance) (time.Time, object.Object) {
 				}
 			}
 			// An aware datetime renders in its own zone.
-			if k, ok := timezoneKey(instance.Field("tzinfo")); ok {
-				t = t.In(tzLocation(k))
+			if k, ok := tzinfoKey(instance.Field("tzinfo")); ok {
+				loc, errObj := keyLocation(k)
+				if errObj != nil {
+					return time.Time{}, errObj
+				}
+				t = t.In(loc)
 			}
 			return t, nil
 		}
@@ -883,8 +887,11 @@ func isNaive(t time.Time) bool {
 // datetimeDiffSeconds is a - b in seconds: on the wall clock when both are
 // naive, as in Python, and computed from Unix seconds so differences beyond
 // the 292 years a time.Duration holds stay exact.
+//
+// Two datetimes in the same ZoneInfo zone also subtract on the wall clock,
+// as Python does for operands sharing a tzinfo.
 func datetimeDiffSeconds(a, b time.Time) float64 {
-	if isNaive(a) && isNaive(b) {
+	if isNaive(a) && isNaive(b) || a.Location() == b.Location() && isZoneLocation(a.Location()) {
 		a, b = wallClock(a), wallClock(b)
 	}
 	return float64(a.Unix()-b.Unix()) + float64(a.Nanosecond()-b.Nanosecond())/1e9
@@ -897,13 +904,19 @@ func datetimeAddSeconds(t time.Time, secs float64) (time.Time, object.Object) {
 		return time.Time{}, errors.NewOverflowError("date value out of range")
 	}
 	micros := int64(math.Round(secs * 1e6))
+	naive, zoned := isNaive(t), isZoneLocation(t.Location())
 	base := t
-	if isNaive(t) {
+	if naive || zoned {
+		// Naive datetimes add on the wall clock, and so, as in Python, do
+		// those in a ZoneInfo zone, keeping the tzinfo: a day added across a
+		// DST change is the same wall time the next day.
 		base = wallClock(t)
 	}
 	r := time.UnixMicro(base.UnixMicro() + micros).In(base.Location())
-	if isNaive(t) {
+	if naive {
 		r = time.Date(r.Year(), r.Month(), r.Day(), r.Hour(), r.Minute(), r.Second(), r.Nanosecond(), t.Location())
+	} else if zoned {
+		r = zoneResolve(r, t.Location())
 	}
 	if y := r.Year(); y < 1 || y > 9999 {
 		return time.Time{}, errors.NewOverflowError("date value out of range")
@@ -991,7 +1004,7 @@ func (f *datetimeFields) time(loc *time.Location) (time.Time, object.Object) {
 	case f.microsecond < 0 || f.microsecond > 999999:
 		return time.Time{}, errors.NewValueError("microsecond must be in 0..999999")
 	}
-	return time.Date(f.year, time.Month(f.month), f.day, f.hour, f.minute, f.second, f.microsecond*1000, loc), nil
+	return dateIn(f.year, time.Month(f.month), f.day, f.hour, f.minute, f.second, f.microsecond*1000, loc), nil
 }
 
 // daysInMonth is the number of days in month of year.
@@ -1052,7 +1065,7 @@ datetime.timezone) the datetime is aware and isoformat() shows its offset.`,
 				} {
 					if t, parseErr := time.Parse(layout, text); parseErr == nil {
 						_, off := t.Zone()
-						return createDatetimeInstance(t.In(tzLocation(tzKey{offset: off})))
+						return createDatetimeInstance(t.In(tzLocation(off, "")))
 					}
 				}
 				for _, layout := range []string{
@@ -1648,11 +1661,23 @@ func isoWeekday(t time.Time) int64 {
 	return 7
 }
 
+// timetupleDST is timetuple()'s isdst: 1 or 0 in a ZoneInfo zone, -1 (not
+// known) otherwise, as in Python.
+func timetupleDST(t time.Time) int64 {
+	if !isZoneLocation(t.Location()) {
+		return -1
+	}
+	if zoneDST(t) != 0 {
+		return 1
+	}
+	return 0
+}
+
 func timetuple(t time.Time) object.Object {
 	return &object.Tuple{Elements: []object.Object{
 		object.NewInteger(int64(t.Year())), object.NewInteger(int64(t.Month())), object.NewInteger(int64(t.Day())),
 		object.NewInteger(int64(t.Hour())), object.NewInteger(int64(t.Minute())), object.NewInteger(int64(t.Second())),
-		object.NewInteger(isoWeekday(t) - 1), object.NewInteger(int64(t.YearDay())), object.NewInteger(-1),
+		object.NewInteger(isoWeekday(t) - 1), object.NewInteger(int64(t.YearDay())), object.NewInteger(timetupleDST(t)),
 	}}
 }
 

@@ -9,6 +9,18 @@ assert f"{'é'!a}" == "'\\xe9'"
 assert str(Ellipsis) == "Ellipsis" and repr(Ellipsis) == "Ellipsis"
 assert type(Ellipsis).__name__ == "ellipsis"
 assert Ellipsis is Ellipsis
+assert ... is Ellipsis and [...][0] is Ellipsis
+
+def _shadowed():
+    # The ... literal is always Ellipsis, even where the name is rebound.
+    Ellipsis = 5
+    return ..., Ellipsis
+
+_e, _five = _shadowed()
+assert _e is ... and _five == 5
+
+def _stub(): ...
+assert _stub() is None
 
 # iter(callable, sentinel)
 assert list(iter(lambda: 1, 1)) == []

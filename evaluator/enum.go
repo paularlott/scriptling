@@ -24,9 +24,34 @@ func isEnumBaseName(name string) bool {
 	return false
 }
 
-func buildEnumMembers(class *object.Class) object.Object {
+// enumMixin is the EnumMixin of a class deriving from the enum base named
+// base, given mixin, the builtin type named before the base ("str" in
+// class Color(str, Enum), "" for none); ok is false when the base does
+// not take a mixin (class X(int, IntEnum) is an MRO error in Python).
+func enumMixin(base, mixin string) (string, bool) {
+	switch base {
+	case "Enum":
+		return mixin, true
+	case "Flag":
+		return mixin, mixin == "" || mixin == "int"
+	case "IntEnum", "IntFlag":
+		return "int", mixin == ""
+	case "StrEnum":
+		return "str", mixin == ""
+	}
+	return "", mixin == ""
+}
+
+func buildEnumMembers(ctx context.Context, class *object.Class) object.Object {
 	kind := class.BaseClass.Name
 	isFlag := kind == "Flag" || kind == "IntFlag"
+	// The members of an int or float enum (and of a str mixin) are values
+	// of that type: Python makes each value one with int(value), str(value)
+	// (an args tuple spread). StrEnum keeps its values as written.
+	var convert *object.Builtin
+	if class.EnumMixin != "" && kind != "StrEnum" {
+		convert = builtins[class.EnumMixin]
+	}
 	// auto() continues from the previous member's integer value (1 when it
 	// is the first member); a non-integer previous value cannot increment.
 	lastInt := int64(0)
@@ -84,6 +109,16 @@ func buildEnumMembers(class *object.Class) object.Object {
 			hasInt = true
 		}
 		seen++
+		if convert != nil {
+			args := []object.Object{val}
+			if t, ok := val.(*object.Tuple); ok {
+				args = t.Elements
+			}
+			val = convert.Fn(ctx, object.NewKwargs(nil), args...)
+			if propagates(val) {
+				return val
+			}
+		}
 		// A value equal to an existing member's value aliases to it
 		// (Python: Aliased.B is Aliased.A, one member in iteration).
 		if alias := aliasEnumMember(members, val); alias != nil {
@@ -123,11 +158,11 @@ func buildEnumMembers(class *object.Class) object.Object {
 				on, _ := other.Field("name").(*object.String)
 				return object.NewBoolean(sn.StringValue() == on.StringValue())
 			}
-			if class.IsIntEnum {
+			if class.IsNumericEnum() {
 				// IntEnum members equal numbers of their value: 200,
 				// 200.0, and members of other IntEnums.
 				other := args[1]
-				if oi, ok := other.(*object.Instance); ok && oi.Class.IsIntEnum {
+				if oi, ok := other.(*object.Instance); ok && oi.Class.IsNumericEnum() {
 					other = oi.Field("value")
 				}
 				if eq, numeric := mixedNumbersEqual(self.Field("value"), other); numeric {
@@ -159,7 +194,7 @@ func buildEnumMembers(class *object.Class) object.Object {
 
 	// IntEnum members convert to their int values (operators: see
 	// addValueOperators).
-	if class.IsIntEnum {
+	if class.EnumMixin == "int" {
 		toInt := &object.Builtin{
 			Fn: func(ctx context.Context, kwargs object.Kwargs, args ...object.Object) object.Object {
 				return args[0].(*object.Instance).Field("value")
@@ -218,14 +253,19 @@ func buildEnumMembers(class *object.Class) object.Object {
 		},
 		HelpText: "__format__(spec) - Format the member's str()",
 	}
-	if kind == "StrEnum" || class.IsIntEnum {
+	// Members of an IntEnum, StrEnum or mixin enum are values of their
+	// type; str() and format() of a mixin member stay the Color.RED form,
+	// as in Python 3.12+.
+	if class.EnumMixin != "" {
 		class.Methods["__hash__"] = enumValueHash
-		addValueOperators(class, kind == "StrEnum", isFlag)
+		addValueOperators(class, class.EnumMixin == "str", isFlag)
+		if class.EnumMixin == "str" {
+			addStrEnumMethods(class)
+		}
 	}
 	switch {
 	case kind == "StrEnum":
 		addValueStrMethods(class)
-		addStrEnumMethods(class)
 	case isFlag:
 		addFlagMethods(class)
 		if kind == "IntFlag" {
@@ -306,7 +346,7 @@ func flagValue(o object.Object, class *object.Class) (int64, bool) {
 		}
 		return n.IntValue(), true
 	case *object.Integer:
-		if class.IsIntEnum {
+		if class.IsNumericEnum() {
 			return v.IntValue(), true
 		}
 	}
@@ -516,7 +556,7 @@ func enumValueLookup(class *object.Class, value object.Object) object.Object {
 // (name, value) pairs, or a dict of name to value. Unvalued names take
 // auto() values (start, start+1, ...; powers of two for flags; lower-case
 // names for StrEnum).
-func enumFunctional(base *object.Class, args []object.Object, keywords object.Kwargs) object.Object {
+func enumFunctional(ctx context.Context, base *object.Class, args []object.Object, keywords object.Kwargs) object.Object {
 	if keywords.Len() > 0 {
 		if err := errors.CheckKwargs(base.Name, keywords, "names", "module", "qualname", "type", "start", "boundary", "value"); err != nil {
 			return err
@@ -610,15 +650,16 @@ func enumFunctional(base *object.Class, args []object.Object, keywords object.Kw
 		Methods:     make(map[string]object.Object, len(names)+4),
 		AssignNames: names,
 		IsEnum:      true,
-		IsIntEnum:   base.Name == "IntEnum" || base.Name == "IntFlag",
+		Mutable:     true,
 	}
+	class.EnumMixin, _ = enumMixin(base.Name, "")
 	for mname, m := range base.Methods {
 		class.Methods[mname] = m
 	}
 	for _, n := range names {
 		class.Methods[n] = values[n]
 	}
-	if err := buildEnumMembers(class); err != nil {
+	if err := buildEnumMembers(ctx, class); err != nil {
 		return err
 	}
 	return class
@@ -680,6 +721,15 @@ func valueOf(o object.Object) object.Object {
 // a StrEnum concatenation, len(), iteration, membership and indexing.
 // Results are plain values, as in Python. A Flag keeps its own | & ^ ~.
 func addValueOperators(class *object.Class, isStr, isFlag bool) {
+	if !isFlag {
+		// Truth is the value's: a 0 or "" member is false.
+		class.Methods["__bool__"] = &object.Builtin{
+			Fn: func(ctx context.Context, kwargs object.Kwargs, args ...object.Object) object.Object {
+				return nativeBoolToBooleanObject(isTruthy(valueOf(args[0])))
+			},
+			HelpText: "__bool__() - The truth of the member's value",
+		}
+	}
 	binary := func(name string, op ast.Op, reflected bool) {
 		if isFlag {
 			switch op {

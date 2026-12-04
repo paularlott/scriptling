@@ -17,6 +17,9 @@ var stdlibThirdParty = []string{
 	"github.com/google/uuid",             // uuid library
 	"github.com/paularlott/gossip/codec", // msgpack codec interface
 	"github.com/shamaton/msgpack/v3",     // msgpack encoder behind the codec
+	// The lexer's \N{name} escapes, reached through ast.literal_eval; core
+	// links all of golang.org/x/text already.
+	"golang.org/x/text/unicode/runenames",
 }
 
 // coreThirdParty is the exact set of third-party import-path prefixes the

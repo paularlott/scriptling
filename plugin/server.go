@@ -28,6 +28,7 @@ type Server struct {
 	functions     map[string]*funcEntry
 	classes       map[string]*classEntry
 	constants     map[string]Value
+	modules       []ModuleSchema
 	fetcher       Fetcher
 	fetcherScheme string
 	objects       map[string]*serverObject
@@ -170,6 +171,22 @@ func (s *Server) RegisterScriptClass(name string, source string) *Server {
 	s.classes[name] = &classEntry{
 		source: source,
 	}
+	return s
+}
+
+// RegisterScriptModule adds a companion script module: Scriptling source the
+// host registers as its own top-level module (name) wherever this plugin's
+// library is registered, provided the name is still free there. The SQLite
+// plugin supplies the Python-compatible sqlite3 module this way. Registering
+// a name again replaces its source.
+func (s *Server) RegisterScriptModule(name, source string) *Server {
+	for i := range s.modules {
+		if s.modules[i].Name == name {
+			s.modules[i].Source = source
+			return s
+		}
+	}
+	s.modules = append(s.modules, ModuleSchema{Name: name, Source: source})
 	return s
 }
 
@@ -444,7 +461,11 @@ func (s *Server) schema() Schema {
 	for name, value := range s.constants {
 		constants = append(constants, ConstantSchema{Name: name, Value: value})
 	}
-	return Schema{Functions: functions, Classes: classes, Constants: constants}
+	var modules []ModuleSchema
+	if len(s.modules) > 0 {
+		modules = append(modules, s.modules...)
+	}
+	return Schema{Functions: functions, Classes: classes, Constants: constants, Modules: modules}
 }
 
 func (s *Server) callFunction(ctx context.Context, params functionCallParams) (Value, error) {

@@ -68,7 +68,9 @@ func isoTime(t time.Time, timespec string) (string, object.Object) {
 // pyTimeString is a time's str() / isoformat(): the offset follows when aware.
 func pyTimeString(t time.Time, timespec string) string {
 	s, _ := isoTime(t, timespec)
-	if _, aware := awareKey(t.Location()); aware {
+	// A time with a ZoneInfo has no offset: it depends on the date, so
+	// Python's utcoffset() is None for it.
+	if k, aware := awareKey(t.Location()); aware && k.zone == "" {
 		_, off := t.Zone()
 		s += formatUTCOffset(off, true)
 	}
@@ -77,6 +79,9 @@ func pyTimeString(t time.Time, timespec string) string {
 
 // tzReprString is repr() of the timezone with key k.
 func tzReprString(k tzKey) string {
+	if k.zone != "" {
+		return zoneInfoRepr(k.zone)
+	}
 	if k == (tzKey{}) {
 		return "datetime.timezone.utc"
 	}
@@ -311,13 +316,18 @@ func init() {
 	tm["strftime"] = DatetimeClass.Methods["strftime"]
 	dm["dst"] = &object.Builtin{
 		Fn: func(ctx context.Context, kwargs object.Kwargs, args ...object.Object) object.Object {
-			if _, err := selfTime("dst", args, kwargs); err != nil {
+			t, err := selfTime("dst", args, kwargs)
+			if err != nil {
 				return err
 			}
-			// Naive datetimes and fixed-offset zones have no DST: None.
+			// A ZoneInfo zone's daylight saving adjustment; naive datetimes
+			// and fixed-offset zones have none: None.
+			if isZoneLocation(t.Location()) {
+				return createTimedeltaInstance(float64(zoneDST(t)))
+			}
 			return &object.Null{}
 		},
-		HelpText: "dst() - None: naive datetimes and fixed-offset zones have no daylight saving",
+		HelpText: "dst() - The daylight saving adjustment as a timedelta for a ZoneInfo zone; None when naive or a fixed offset",
 	}
 	dm["time"] = timeMethod("time() - The time of day, naive", func(t time.Time) object.Object {
 		return createTimeInstance(timeOfDay(t, nil))
@@ -470,7 +480,7 @@ func init() {
 					loc = tzLoc
 				}
 			}
-			return createDatetimeInstance(time.Date(d.Year(), d.Month(), d.Day(), clock.Hour(), clock.Minute(), clock.Second(), clock.Nanosecond(), loc))
+			return createDatetimeInstance(dateIn(d.Year(), d.Month(), d.Day(), clock.Hour(), clock.Minute(), clock.Second(), clock.Nanosecond(), loc))
 		},
 		HelpText: "combine(date, time, tzinfo=time.tzinfo) - The datetime of a date and a time",
 	}

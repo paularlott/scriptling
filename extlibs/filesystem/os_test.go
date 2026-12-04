@@ -373,3 +373,49 @@ os.path.islink("` + filepath.Join(tmp, "nope") + `")`
 		t.Fatalf("expected islink=False for missing path, got %T %v", result, result)
 	}
 }
+
+// relpath() resolves both sides against the current directory, as Python does,
+// so an absolute path works with the default start "." and mixed forms compare.
+func TestOSPathRelpath(t *testing.T) {
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("getwd: %v", err)
+	}
+	abs := func(parts ...string) string { return filepath.Join(append([]string{cwd}, parts...)...) }
+
+	cases := []struct {
+		name string
+		call string
+		want string
+	}{
+		{"absolute path, default start", `os.path.relpath("` + abs("sub", "file.txt") + `")`, filepath.Join("sub", "file.txt")},
+		{"absolute path, absolute start", `os.path.relpath("/home/user/project/file.txt", "/home/user")`, filepath.Join("project", "file.txt")},
+		{"relative path, absolute start", `os.path.relpath("sub/file.txt", "` + cwd + `")`, filepath.Join("sub", "file.txt")},
+		{"absolute path, relative start", `os.path.relpath("` + abs("sub", "file.txt") + `", "sub")`, "file.txt"},
+		{"relative both", `os.path.relpath("a/b/c", "a/x")`, filepath.Join("..", "b", "c")},
+		{"same directory", `os.path.relpath("` + cwd + `")`, "."},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := scriptling.New()
+			RegisterOS(p, nil)
+			result, err := p.Eval("import os.path\n" + tc.call)
+			if err != nil {
+				t.Fatalf("Eval failed: %v", err)
+			}
+			s, ok := result.(*object.String)
+			if !ok {
+				t.Fatalf("expected str, got %T %v", result, result)
+			}
+			if s.StringValue() != tc.want {
+				t.Fatalf("got %q, want %q", s.StringValue(), tc.want)
+			}
+		})
+	}
+
+	p := scriptling.New()
+	RegisterOS(p, nil)
+	if _, err := p.Eval("import os.path\nos.path.relpath(\"\")"); err == nil {
+		t.Fatalf("relpath(\"\") should raise")
+	}
+}

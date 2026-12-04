@@ -26,6 +26,11 @@ func main() {
 		}
 	}
 	server.Wrapper("connect", sqliteplugin.ConnectSource)
+	// sqlite3: the Python-compatible module, registered by the host beside
+	// scriptling.sqlite wherever this plugin is loaded.
+	for _, module := range sqliteplugin.ExternalModules() {
+		server.RegisterScriptModule(module.Name, module.Source)
+	}
 	if err := server.Run(); err != nil {
 		panic(err)
 	}

@@ -869,6 +869,10 @@ func NewSentinel(name, repr string) *Sentinel {
 	return &Sentinel{Name: name, Repr: repr}
 }
 
+// Ellipsis is the builtin Ellipsis, the value of the "..." literal. It lives
+// here so libraries (ast.literal_eval) can return it too.
+var Ellipsis = NewSentinel("Ellipsis", "Ellipsis")
+
 func (s *Sentinel) Type() ObjectType { return SENTINEL_OBJ }
 func (s *Sentinel) Inspect() string {
 	if s.Repr != "" {
@@ -2870,6 +2874,13 @@ type Exception struct {
 	// a value exception is passed around like any other object. This mirrors
 	// Python, where constructing an exception does not raise it.
 	Raised bool
+	// Security marks a refusal by the host's security policy (a path outside
+	// the allowed directories, a capability the host denied), made by
+	// errors.NewPermissionError. It passes every except clause and __exit__,
+	// so a script cannot swallow it. A PermissionError from the operating
+	// system (a file the process may not read) or raised by the script itself
+	// is an ordinary exception that except PermissionError/OSError catches.
+	Security bool
 }
 
 func (ex *Exception) Type() ObjectType { return EXCEPTION_OBJ }
@@ -2902,6 +2913,12 @@ func (ex *Exception) IsPermissionError() bool {
 	return ex.ExceptionType == ExceptionTypePermissionError
 }
 
+// IsSecurityRefusal reports whether this exception is a refusal by the host's
+// security policy, which no except clause can catch.
+func (ex *Exception) IsSecurityRefusal() bool {
+	return ex.Security
+}
+
 // GetExitCode returns the exit code for SystemExit exceptions
 // For non-SystemExit exceptions, returns 0 (the Code field is ignored)
 func (ex *Exception) GetExitCode() int {
@@ -2923,9 +2940,11 @@ type Class struct {
 	ExceptionBase string
 	// IsEnum marks classes deriving from enum.Enum: construction looks up
 	// members by value and iteration yields the members, in EnumMembers
-	// order. IntEnum additionally compares equal to plain values.
+	// order. EnumMixin names the builtin type an enum's members are
+	// values of: "int" for IntEnum and IntFlag, "str" for StrEnum, and the
+	// mixin of class Color(str, Enum); "" for a plain Enum or Flag.
 	IsEnum      bool
-	IsIntEnum   bool
+	EnumMixin   string
 	EnumMembers []Object
 	// IsABC marks abc.ABC and the classes deriving from it: only they
 	// enforce @abstractmethod, as in Python.
@@ -2942,7 +2961,13 @@ type Class struct {
 	// Slots, when non-nil, holds the only attribute names instances may
 	// set: the class and each user base define __slots__ (without
 	// "__dict__"), so instances have no __dict__, as in Python.
-	Slots   map[string]struct{}
+	Slots map[string]struct{}
+	// Mutable lets scripts set and delete the class's attributes
+	// (C.x = v, del C.x). Only classes a script creates (a class statement,
+	// a namedtuple, the functional Enum API) set it: a class built in Go is
+	// shared by every interpreter in the process, so it is an immutable type
+	// to scripts, as Python's built-in types are.
+	Mutable bool
 	cacheMu sync.RWMutex
 	cache   map[string]classLookupCacheEntry
 	// shapeRoot is the empty field layout of this class's instances, from
@@ -2956,6 +2981,12 @@ type Class struct {
 	// hashGroups groups the instances this class's __hash__ keys; see
 	// InstanceKey.
 	hashGroups atomic.Pointer[hashGroups]
+}
+
+// IsNumericEnum reports whether c is an enum whose members are numbers
+// (IntEnum, IntFlag, class P(int, Enum)): they equal plain numbers.
+func (c *Class) IsNumericEnum() bool {
+	return c.EnumMixin == "int" || c.EnumMixin == "float"
 }
 
 func (c *Class) Type() ObjectType { return CLASS_OBJ }
@@ -3371,15 +3402,60 @@ type Collector interface {
 	Collect() ([]Object, Object)
 }
 
-// AsList collects a generator's remaining values; any other instance is not
-// a list.
+// BuiltinBase is the native data of an instance of a class derived from dict
+// or list (class Config(dict)): the dict or list that holds its items.
+type BuiltinBase struct {
+	Value Object // *Dict or *List
+}
+
+// NativeCloner is implemented by an instance's native data that holds no
+// script objects (a bytearray's bytes), so copy.copy and copy.deepcopy can
+// give the copy its own.
+type NativeCloner interface {
+	CloneNative() any
+}
+
+// BuiltinValue returns the dict or list behind an instance of a class derived
+// from dict or list, or nil for any other instance.
+func (i *Instance) BuiltinValue() Object {
+	if b, ok := i.NativeData.(*BuiltinBase); ok {
+		return b.Value
+	}
+	return nil
+}
+
+// UnwrapBuiltin returns the dict or list behind an instance of a class derived
+// from dict or list, and any other object unchanged, so Go code that takes a
+// dict or list accepts those instances too.
+func UnwrapBuiltin(obj Object) Object {
+	if inst, ok := obj.(*Instance); ok {
+		if v := inst.BuiltinValue(); v != nil {
+			return v
+		}
+	}
+	return obj
+}
+
+// AsList collects a generator's remaining values, and gives the items of an
+// instance of a list subclass; any other instance is not a list.
 func (i *Instance) AsList() ([]Object, Object) {
 	if c, ok := i.NativeData.(Collector); ok {
 		return c.Collect()
 	}
+	if v := i.BuiltinValue(); v != nil {
+		return v.AsList()
+	}
 	return nil, errMustBeList
 }
-func (i *Instance) AsDict() (map[string]Object, Object) { return i.FieldsSnapshot(), nil }
+
+// AsDict gives the items of an instance of a dict subclass, and the fields of
+// any other instance.
+func (i *Instance) AsDict() (map[string]Object, Object) {
+	if v := i.BuiltinValue(); v != nil {
+		return v.AsDict()
+	}
+	return i.FieldsSnapshot(), nil
+}
 
 func (i *Instance) CoerceString() (string, Object) { return i.Inspect(), nil }
 func (i *Instance) CoerceInt() (int64, Object)     { return 0, errMustBeInteger }

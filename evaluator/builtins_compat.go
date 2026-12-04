@@ -60,8 +60,9 @@ __setattr__ the class defines.`,
 }
 
 // ellipsisValue is the builtin Ellipsis. builtins holds only callables, so
-// evalIdentifier resolves the name after a builtins miss.
-var ellipsisValue = object.NewSentinel("Ellipsis", "Ellipsis")
+// evalIdentifier resolves the name (and the "..." literal) after a builtins
+// miss.
+var ellipsisValue = object.Ellipsis
 
 // notImplementedValue is the builtin NotImplemented: a binary dunder that
 // returns it declines the operation, so the reflected dunder on the other

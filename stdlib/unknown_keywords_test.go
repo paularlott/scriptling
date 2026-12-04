@@ -14,19 +14,21 @@ import (
 // stdlibAcceptingAnyKeyword are the standard library callables that take
 // arbitrary keyword arguments, keyed by dotted path.
 var stdlibAcceptingAnyKeyword = map[string]string{
-	"functools.partial":               "stores the keywords for the wrapped function",
-	"operator.methodcaller":           "stores the keywords for the method",
-	"operator.call":                   "passes the keywords to the callable",
-	"operator.__call__":               "passes the keywords to the callable",
-	"collections.Counter":             "keywords are initial counts",
-	"collections.Counter.__init__":    "keywords are initial counts",
-	"collections.Counter.update":      "keywords are counts to add",
-	"collections.Counter.subtract":    "keywords are counts to subtract",
-	"collections.OrderedDict":         "keywords are initial items",
-	"collections.defaultdict":         "keywords are initial items",
-	"collections.DefaultDict":         "keywords are initial items",
-	"string.Template.substitute":      "keywords are the substitution values",
-	"string.Template.safe_substitute": "keywords are the substitution values",
+	"functools.partial":                      "stores the keywords for the wrapped function",
+	"operator.methodcaller":                  "stores the keywords for the method",
+	"operator.call":                          "passes the keywords to the callable",
+	"operator.__call__":                      "passes the keywords to the callable",
+	"collections.Counter":                    "keywords are initial counts",
+	"collections.Counter.__init__":           "keywords are initial counts",
+	"collections.Counter.update":             "keywords are counts to add",
+	"collections.Counter.subtract":           "keywords are counts to subtract",
+	"collections.OrderedDict":                "keywords are initial items",
+	"collections.defaultdict":                "keywords are initial items",
+	"collections.DefaultDict":                "keywords are initial items",
+	"string.Template.substitute":             "keywords are the substitution values",
+	"string.Template.safe_substitute":        "keywords are the substitution values",
+	"xml.etree.ElementTree.Element.__init__": "keywords are extra attributes",
+	"xml.etree.ElementTree.SubElement":       "keywords are extra attributes",
 }
 
 type libCollector struct{ libs []*object.Library }

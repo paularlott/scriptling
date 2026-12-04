@@ -1,8 +1,12 @@
 package lexer
 
 import (
+	"strconv"
 	"strings"
+	"sync"
 	"unicode/utf8"
+
+	"golang.org/x/text/unicode/runenames"
 )
 
 // UnescapeString decodes Python escape sequences in a string literal's
@@ -34,8 +38,8 @@ func UnescapeString(s string, bytesMode bool) string {
 
 // AppendEscape decodes the escape sequence starting at the backslash s[i],
 // writes the result to b and returns the index just past it. Sequences that
-// are not escapes (\d, \N{...}, an incomplete \x) are kept as written, as
-// Python keeps unknown escapes.
+// are not escapes (\d, an unknown \N{...} name, an incomplete \x) are kept as
+// written, as Python keeps unknown escapes.
 func AppendEscape(b *strings.Builder, s string, i int, bytesMode bool) int {
 	if i+1 >= len(s) {
 		b.WriteByte('\\')
@@ -67,6 +71,15 @@ func AppendEscape(b *strings.Builder, s string, i int, bytesMode bool) int {
 		if v, ok := hexValue(s, i+2, 2); ok {
 			writeCode(b, v, bytesMode)
 			return i + 4
+		}
+	case 'N':
+		if !bytesMode && i+2 < len(s) && s[i+2] == '{' {
+			if end := strings.IndexByte(s[i+3:], '}'); end > 0 {
+				if r, ok := LookupRuneName(s[i+3 : i+3+end]); ok {
+					b.WriteRune(r)
+					return i + 3 + end + 1
+				}
+			}
 		}
 	case 'u', 'U':
 		digits := 4
@@ -109,4 +122,39 @@ func hexValue(s string, start, digits int) (rune, bool) {
 		}
 	}
 	return v, true
+}
+
+var (
+	runeNamesOnce sync.Once
+	runeNames     map[string]rune
+)
+
+// LookupRuneName returns the character with the given Unicode name, as
+// \N{name} and unicodedata.lookup do. Names are matched without regard to
+// case. The name table is built on first use.
+func LookupRuneName(name string) (rune, bool) {
+	name = strings.ToUpper(strings.TrimSpace(name))
+	// Names made from the code point are not in the table.
+	for _, prefix := range []string{"CJK UNIFIED IDEOGRAPH-", "CJK COMPATIBILITY IDEOGRAPH-"} {
+		if hex, ok := strings.CutPrefix(name, prefix); ok {
+			v, err := strconv.ParseUint(hex, 16, 32)
+			if err != nil || len(hex) < 4 || len(hex) > 5 {
+				return 0, false
+			}
+			if r := rune(v); strings.HasPrefix(runenames.Name(r), "<CJK") {
+				return r, true
+			}
+			return 0, false
+		}
+	}
+	runeNamesOnce.Do(func() {
+		runeNames = make(map[string]rune, 40000)
+		for r := rune(0); r <= utf8.MaxRune; r++ {
+			if n := runenames.Name(r); n != "" && n[0] != '<' {
+				runeNames[n] = r
+			}
+		}
+	})
+	r, ok := runeNames[name]
+	return r, ok
 }

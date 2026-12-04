@@ -163,17 +163,63 @@ func registerClientLibrary(registrar Registrar, scriptRegistrar ScriptLibraryReg
 	metadata := client.Metadata()
 	if needsScriptRegistration(metadata) && scriptRegistrar != nil {
 		_ = scriptRegistrar.RegisterScriptLibrary(metadata.Name, buildLibrarySource(metadata))
-		return
+	} else {
+		registrar.RegisterLibrary(buildProxyLibrary(client))
 	}
-	registrar.RegisterLibrary(buildProxyLibrary(client))
+	owned := registerModules(registrar, scriptRegistrar, metadata.Schema.Modules)
+	client.mu.Lock()
+	client.ownedModules = owned
+	client.mu.Unlock()
 }
 
-func unregisterClientLibrary(unregistrar LibraryUnregistrar, name string) {
+// OwnedModules returns the companion modules this client registered.
+func (c *Client) OwnedModules() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]string(nil), c.ownedModules...)
+}
+
+// registerModules registers a plugin's companion script modules (see
+// Schema.Modules) beside its library. A module only takes a name that is
+// free: one the registrar already has (a built-in, standard or host
+// library, or another plugin's module) is left alone, so a plugin cannot
+// replace a library by shipping a module of the same name.
+// It returns the names it registered. Without a way to check which names
+// are taken, no module is registered.
+func registerModules(registrar Registrar, scriptRegistrar ScriptLibraryRegistrar, modules []ModuleSchema) []string {
+	if scriptRegistrar == nil || len(modules) == 0 {
+		return nil
+	}
+	checker, canCheck := registrar.(LibraryChecker)
+	if !canCheck {
+		return nil
+	}
+	var owned []string
+	for _, module := range modules {
+		if module.Name == "" || module.Source == "" {
+			continue
+		}
+		if checker.HasLibrary(module.Name) {
+			continue
+		}
+		if err := scriptRegistrar.RegisterScriptLibrary(module.Name, module.Source); err == nil {
+			owned = append(owned, module.Name)
+		}
+	}
+	return owned
+}
+
+func unregisterClientLibrary(unregistrar LibraryUnregistrar, name string, modules []string) {
 	if unregistrar == nil || name == "" {
 		return
 	}
 	unregistrar.UnregisterLibrary(name)
 	unregistrar.UnregisterScriptLibrary(name)
+	// Companion modules are script libraries; only the script registration
+	// under their name is removed.
+	for _, module := range modules {
+		unregistrar.UnregisterScriptLibrary(module)
+	}
 }
 
 func needsScriptRegistration(metadata Metadata) bool {

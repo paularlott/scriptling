@@ -59,6 +59,18 @@ type Schema struct {
 	Functions []FunctionSchema `json:"functions"`
 	Classes   []ClassSchema    `json:"classes"`
 	Constants []ConstantSchema `json:"constants"`
+	// Modules are companion script modules the plugin supplies beside its
+	// own library (the SQLite plugin's Python-compatible sqlite3). They are
+	// registered wherever the plugin library is, only under names still
+	// free there, so a plugin can never replace a library the host has.
+	Modules []ModuleSchema `json:"modules,omitempty"`
+}
+
+// ModuleSchema is a companion script module: a top-level module name and
+// the Scriptling source registered under it.
+type ModuleSchema struct {
+	Name   string `json:"name"`
+	Source string `json:"source"`
 }
 
 // FunctionSchema describes a plugin function or supplied wrapper source.

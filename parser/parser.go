@@ -846,6 +846,17 @@ func (p *Parser) parseFromImportStatement() *ast.FromImportStatement {
 		return nil
 	}
 
+	// "from X import *" binds every public name of X.
+	if p.peekTokenIs(token.ASTERISK) {
+		p.nextToken()
+		if stmt.Module == nil {
+			p.errors = append(p.errors, fmt.Sprintf("line %d: 'from . import *' needs a module name", p.curToken.Line))
+			return nil
+		}
+		stmt.Star = true
+		return stmt
+	}
+
 	// Parse the names to import, optionally wrapped in parentheses so the
 	// list can span lines and end with a trailing comma.
 	parenthesized := p.peekTokenIs(token.LPAREN)
@@ -951,7 +962,7 @@ func (p *Parser) parseExpressionStatement() ast.Statement {
 	if bareEllipsis {
 		// "..." alone as a statement is a stub body: it stands for nothing,
 		// so a function whose body is "..." returns None.
-		if id, ok := expr.(*ast.Identifier); ok && id.Value() == "Ellipsis" {
+		if id, ok := expr.(*ast.Identifier); ok && id.Value() == ast.EllipsisName {
 			expr = ast.NoneLiteral
 		}
 	}
@@ -1600,11 +1611,12 @@ func (p *Parser) parseNone() ast.Expression {
 	return ast.NoneLiteral
 }
 
-// parseEllipsis reads the "..." literal as the name Ellipsis. A stub body
+// parseEllipsis reads the "..." literal as the identifier ast.EllipsisName,
+// which evaluates to Ellipsis. A stub body
 // "def f(): ..." still returns None, since the value of an expression
 // statement is discarded.
 func (p *Parser) parseEllipsis() ast.Expression {
-	return ast.NewIdentifier(p.curToken, p.symbols, "Ellipsis")
+	return ast.NewIdentifier(p.curToken, p.symbols, ast.EllipsisName)
 }
 
 // parseWalrusExpression parses an assignment expression (name := value) after
@@ -2135,6 +2147,14 @@ func (p *Parser) parseFunctionStatement() *ast.FunctionStatement {
 	return stmt
 }
 
+// errMultipleBases is the error for a class naming bases beyond one (or a
+// str, int or float mixin and an enum base).
+const errMultipleBases = "multiple inheritance is not supported: a class has one base class, or a str, int or float mixin and an Enum base, as in class Color(str, Enum)"
+
+func isEnumMixinName(name string) bool {
+	return name == "str" || name == "int" || name == "float"
+}
+
 func (p *Parser) parseClassStatement() *ast.ClassStatement {
 	stmt := &ast.ClassStatement{Token: p.nodeLine()}
 
@@ -2152,8 +2172,20 @@ func (p *Parser) parseClassStatement() *ast.ClassStatement {
 		p.nextToken() // consume (
 		p.nextToken() // move to base class expression
 		stmt.BaseClass = p.parseExpression(LOWEST)
-		if p.peekTokenIs(token.COMMA) && p.tooDeep == "" {
-			p.errors = append(p.errors, fmt.Sprintf("line %d: multiple inheritance is not supported: a class has one base class", p.peekToken.Line))
+		bad := false
+		// class Color(str, Enum): a builtin str, int or float mixin
+		// before the base, the one form of two bases accepted (the
+		// evaluator checks the base is an enum).
+		if mixin, ok := stmt.BaseClass.(*ast.Identifier); ok && p.peekTokenIs(token.COMMA) && isEnumMixinName(mixin.Value()) {
+			p.nextToken() // consume ,
+			p.nextToken() // move to the base
+			stmt.Mixin = mixin.Value()
+			stmt.BaseClass = p.parseExpression(LOWEST)
+			base, ok := stmt.BaseClass.(*ast.Identifier)
+			bad = ok && isEnumMixinName(base.Value())
+		}
+		if (bad || p.peekTokenIs(token.COMMA)) && p.tooDeep == "" {
+			p.errors = append(p.errors, fmt.Sprintf("line %d: %s", p.curToken.Line, errMultipleBases))
 			// Skip the other bases so this is the only error reported.
 			for !p.peekTokenIs(token.RPAREN) && !p.peekTokenIs(token.EOF) && !p.peekTokenIs(token.NEWLINE) {
 				p.nextToken()

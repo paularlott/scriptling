@@ -66,6 +66,7 @@ func AllLibraryNames() []string {
 		filesystem.OSPathLibraryName,
 		logging.LibraryName,
 		runtime.RuntimeLibraryName,
+		runtime.FuturesLibraryName,
 		secret.LibraryName,
 		subprocess.LibraryName,
 		filesystem.PathlibLibraryName,
@@ -307,15 +308,18 @@ func (f disabledFilter) RegisteredLibrary(name string) (*object.Library, bool) {
 }
 
 // registerRuntime registers scriptling.runtime and its sub-libraries (http,
-// kv, sync, sandbox, jsonrpc, mcp; plugin is registered separately). Each
-// sub-library honours --allowed-paths where it touches the filesystem
+// kv, sync, sandbox, jsonrpc, mcp; plugin is registered separately), and
+// concurrent.futures, whose workers are background tasks of the runtime.
+// Each sub-library honours --allowed-paths where it touches the filesystem
 // (static files, kv stores, sandbox exec_file), and can also be turned off on
-// its own with --disable-lib.
+// its own with --disable-lib; disabling scriptling.runtime turns them all
+// off, concurrent.futures included.
 func registerRuntime(p *scriptling.Scriptling, allowedPaths []string, disabled map[string]bool) {
 	r := disabledFilter{p, disabled}
 	rthttp.Register(r, allowedPaths)
 	kv.Register(r, allowedPaths)
 	runtime.RegisterSync(r)
+	runtime.RegisterFutures(r)
 	runtime.RegisterSandbox(r, allowedPaths)
 	runtime.RegisterJSONRPC(r)
 	runtime.RegisterMCP(r)

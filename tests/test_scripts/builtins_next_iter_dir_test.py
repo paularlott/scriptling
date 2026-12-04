@@ -81,16 +81,19 @@ assert next(it, -1) == -1
 
 # --- dir() ---
 
-# dir() with no args returns list of strings containing known builtins
+# dir() with no args lists the names in the current scope, as in Python
+marker = 1
 names = dir()
 assert isinstance(names, "list")
-assert "len" in names
-assert "print" in names
-assert "next" in names
-assert "iter" in names
-assert "dir" in names
-assert "copy" in names
-assert "issubclass" in names
+assert "marker" in names
+assert "len" not in names
+assert names == sorted(names)
+
+def scoped(a):
+    b = 1
+    return dir()
+
+assert scoped(0) == ["a", "b"]
 
 # dir on instance
 class Dog:

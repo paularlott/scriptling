@@ -180,6 +180,12 @@ Returns the value of the environment variable key if it exists, None if not set 
 
 Returns a list of the names of the entries in the given directory.`,
 		},
+		"walk": {
+			Fn: func(ctx context.Context, kwargs object.Kwargs, args ...object.Object) object.Object {
+				return osWalk(ctx, o.config, kwargs, args...)
+			},
+			HelpText: walkHelp,
+		},
 		"read_file": {
 			Fn: func(ctx context.Context, kwargs object.Kwargs, args ...object.Object) object.Object {
 				if err := errors.ExactArgs(args, 1); err != nil {
@@ -786,6 +792,9 @@ Normalizes path by collapsing redundant separators and up-level references.`,
 				if err != nil {
 					return err
 				}
+				if path == "" {
+					return errors.NewError("relpath(): no path specified")
+				}
 				base := "."
 				if len(args) == 2 {
 					base, err = args[1].AsString()
@@ -793,7 +802,18 @@ Normalizes path by collapsing redundant separators and up-level references.`,
 						return err
 					}
 				}
-				relPath, fsErr := filepath.Rel(base, path)
+				// As in Python, both sides are made absolute against the current
+				// directory first, so an absolute path and a relative start (the
+				// default ".") can be compared; filepath.Rel refuses to mix them.
+				absPath, fsErr := filepath.Abs(path)
+				if fsErr != nil {
+					return errors.NewError("cannot get relative path: %s", fsErr.Error())
+				}
+				absBase, fsErr := filepath.Abs(base)
+				if fsErr != nil {
+					return errors.NewError("cannot get relative path: %s", fsErr.Error())
+				}
+				relPath, fsErr := filepath.Rel(absBase, absPath)
 				if fsErr != nil {
 					return errors.NewError("cannot get relative path: %s", fsErr.Error())
 				}

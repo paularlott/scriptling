@@ -350,6 +350,11 @@ type Identifier struct {
 	SlotCache atomic.Int32
 }
 
+// EllipsisName is the identifier the parser gives the "..." literal. No
+// script can bind it, so "..." is Ellipsis even where the name Ellipsis is
+// rebound, and ast.literal_eval can tell the literal from the name.
+const EllipsisName = "..."
+
 func NewIdentifier(tok token.Token, symbols *SymbolTable, value string) *Identifier {
 	return &Identifier{Token: NewLineInfo(tok), Symbols: symbols, Name: symbols.Intern(value)}
 }
@@ -967,8 +972,11 @@ type ClassStatement struct {
 	Token     LineInfo
 	Name      *Identifier
 	BaseClass Expression
-	Body      *BlockStatement
-	overflow  *DecoratorsOverflow
+	// Mixin is the builtin type named before an enum base, "str" in
+	// class Color(str, Enum); "" for a single base.
+	Mixin    string
+	Body     *BlockStatement
+	overflow *DecoratorsOverflow
 }
 
 func (cs *ClassStatement) GetDecorators() []Expression {
@@ -1356,6 +1364,7 @@ type FromImportStatement struct {
 	Names         []*Identifier // The names to import (e.g., ["BeautifulSoup"])
 	Aliases       []*Identifier // Optional aliases (for "import X as Y"), nil if no alias
 	RelativeLevel int           // Number of leading dots for relative imports (0 = absolute, 1 = ".", 2 = "..", etc.)
+	Star          bool          // "from X import *": Names and Aliases are empty
 }
 
 func (fis *FromImportStatement) statementNode()       {}
