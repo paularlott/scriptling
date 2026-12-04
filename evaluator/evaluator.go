@@ -2775,11 +2775,7 @@ func applyUserFunctionDirect(ctx context.Context, fn *object.Function, arg objec
 	}
 
 	evaluated := functionBody(fn)(ctx, extendedEnv)
-	if err, ok := evaluated.(*object.Error); ok {
-		if err.Function == "" {
-			err.Function = fn.Name
-		}
-	}
+	noteFunctionExit(ctx, evaluated, fn)
 	return unwrapReturnValue(evaluated)
 }
 
@@ -2816,11 +2812,7 @@ func applyUserFunction2(ctx context.Context, fn *object.Function, a0, a1 object.
 	}
 
 	evaluated := functionBody(fn)(ctx, extendedEnv)
-	if err, ok := evaluated.(*object.Error); ok {
-		if err.Function == "" {
-			err.Function = fn.Name
-		}
-	}
+	noteFunctionExit(ctx, evaluated, fn)
 	return unwrapReturnValue(evaluated)
 }
 
@@ -2859,11 +2851,7 @@ func applyUserFunctionN(ctx context.Context, fn *object.Function, args ...object
 	}
 
 	evaluated := functionBody(fn)(ctx, extendedEnv)
-	if err, ok := evaluated.(*object.Error); ok {
-		if err.Function == "" {
-			err.Function = fn.Name
-		}
-	}
+	noteFunctionExit(ctx, evaluated, fn)
 	return unwrapReturnValue(evaluated)
 }
 
@@ -2925,11 +2913,7 @@ func applyUserFunctionKw(ctx context.Context, fn *object.Function, args []object
 	defer object.ReleaseCallEnvironment(extendedEnv)
 
 	evaluated := fixErrorPos(ctx, functionBody(fn)(ctx, extendedEnv), fn.Body.Line())
-	if err, ok := evaluated.(*object.Error); ok {
-		if err.Function == "" {
-			err.Function = fn.Name
-		}
-	}
+	noteFunctionExit(ctx, evaluated, fn)
 	return unwrapReturnValue(evaluated)
 }
 
@@ -3056,7 +3040,12 @@ func applyLambdaFunctionKw(ctx context.Context, fn *object.LambdaFunction, args 
 		// rather than write to a function object that may be shared.
 		body = compileExpr(fn.Body)
 	}
-	return fixErrorPos(ctx, body(ctx, extendedEnv), fn.Body.Line()) // No unwrapping needed for lambda expressions
+	result := fixErrorPos(ctx, body(ctx, extendedEnv), fn.Body.Line())
+	switch result.(type) {
+	case *object.Error, *object.Exception:
+		noteScopeExit(ctx, result, "<lambda>", fn.Env, nil)
+	}
+	return result // No unwrapping needed for lambda expressions
 }
 
 // setParam binds the parameter at index idx in a new call environment,

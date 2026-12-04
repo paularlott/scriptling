@@ -3,6 +3,7 @@ package stdlib
 import (
 	"context"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/paularlott/scriptling/errors"
@@ -10,14 +11,15 @@ import (
 	"github.com/paularlott/scriptling/object"
 )
 
-// Python's traceback module. Scriptling exceptions carry no stack frames
-// (e.__traceback__ is always None), so every exception formats exactly as
-// CPython formats one whose __traceback__ is None: no "Traceback (most
-// recent call last):" header or File lines, just the "Type: message" line,
-// preceded by its __cause__ / __context__ chain with Python's separator
-// messages. format_exc() and print_exc() use the exception being handled by
-// the enclosing except block, and give "NoneType: None" outside one, as
-// CPython does.
+// Python's traceback module. Scriptling exceptions record where they were
+// raised (file, line and function) but no stack of frames, so an exception
+// formats as a "Traceback (most recent call last):" section with that one
+// frame, then the "Type: message" line, preceded by its __cause__ /
+// __context__ chain with Python's separator messages. An exception with no
+// recorded place (one never raised) formats as CPython formats one whose
+// __traceback__ is None: the "Type: message" line alone. format_exc() and
+// print_exc() use the exception being handled by the enclosing except block,
+// and give "NoneType: None" outside one, as CPython does.
 
 const (
 	tbCauseMessage   = "\nThe above exception was the direct cause of the following exception:\n\n"
@@ -95,6 +97,26 @@ func tbFormatOnly(ctx context.Context, value object.Object) (string, object.Obje
 	return name + ": " + msg + "\n", nil
 }
 
+// tbFrame is the traceback section for where exc was raised, or "" when
+// that is not known.
+func tbFrame(exc object.Object) string {
+	e, ok := exc.(*object.Exception)
+	if !ok {
+		return ""
+	}
+	file, line, fn := e.Position()
+	if line <= 0 {
+		return ""
+	}
+	if file == "" {
+		file = "<string>"
+	}
+	if fn == "" {
+		fn = "<module>"
+	}
+	return "Traceback (most recent call last):\n  File \"" + file + "\", line " + strconv.Itoa(line) + ", in " + fn + "\n"
+}
+
 // tbFormat is format_exception(value, chain=chain): the exception, preceded
 // by the exceptions it was raised from or while handling, oldest first.
 func tbFormat(ctx context.Context, value object.Object, chain bool) ([]string, object.Object) {
@@ -138,6 +160,7 @@ func tbFormat(ctx context.Context, value object.Object, chain bool) ([]string, o
 		if err != nil {
 			return nil, err
 		}
+		line = tbFrame(links[i].exc) + line
 		out = append(out, line)
 		total += len(line)
 		if limit > 0 && int64(total) > limit {
@@ -246,12 +269,14 @@ var TracebackLibrary = object.NewLibrary(TracebackLibraryName, map[string]*objec
 		},
 		HelpText: `format_exc(limit=None, chain=True) - The exception being handled, formatted as a string
 
-Inside an except block returns "Type: message\n", preceded by any chained
-exceptions (raise ... from ..., or an exception raised while handling
-another) with Python's "The above exception was the direct cause..." and
-"During handling of the above exception..." separators. Outside an except
-block returns "NoneType: None\n". Scriptling exceptions carry no stack
-frames, so there is no "Traceback (most recent call last):" section.
+Inside an except block returns a "Traceback (most recent call last):"
+section naming the file, line and function the exception was raised in,
+then "Type: message\n", preceded by any chained exceptions (raise ... from
+..., or an exception raised while handling another) with Python's "The
+above exception was the direct cause..." and "During handling of the above
+exception..." separators. Outside an except block returns
+"NoneType: None\n". Only the frame the exception was raised in is shown:
+Scriptling does not record the calls that led there.
 
 Example:
   import traceback

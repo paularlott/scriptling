@@ -7,11 +7,12 @@ import (
 	"github.com/paularlott/scriptling/internal/scripttest"
 )
 
-// The expected values are CPython 3.15's output. For an exception that was
-// raised and caught CPython also prints a "Traceback (most recent call
-// last):" header and File lines; Scriptling exceptions carry no frames
-// (__traceback__ is None), so those sections are absent and everything else
-// matches: the exception lines, the chain order and the separators.
+// The expected values are CPython 3.15's output, except that a raised
+// exception's "Traceback (most recent call last):" section has only the frame
+// it was raised in (CPython's last File line, without the source line):
+// Scriptling exceptions record that place but not the calls between. The
+// exception lines, the chain order and the separators match exactly. Line
+// numbers count the "import traceback, io" line the harness adds.
 func TestTracebackMatchesCPython(t *testing.T) {
 	runPyCases(t, newStdlibOnly, "import traceback, io", []pyCase{
 		{"format_exc outside except", `traceback.format_exc()`, `NoneType: None
@@ -38,7 +39,7 @@ try:
         raise KeyError("k") from e
 except KeyError:
     s = traceback.format_exc()
-s`, "ValueError: bad\n\nThe above exception was the direct cause of the following exception:\n\nKeyError: 'k'\n"},
+s`, "Traceback (most recent call last):\n  File \"<string>\", line 3, in f\nValueError: bad\n\nThe above exception was the direct cause of the following exception:\n\nTraceback (most recent call last):\n  File \"<string>\", line 8, in <module>\nKeyError: 'k'\n"},
 		{"raise from list", `try:
     try:
         raise ValueError("bad")
@@ -46,7 +47,7 @@ s`, "ValueError: bad\n\nThe above exception was the direct cause of the followin
         raise KeyError("k") from e
 except KeyError as e:
     lines = traceback.format_exception(e)
-lines`, `['ValueError: bad\n', '\nThe above exception was the direct cause of the following exception:\n\n', "KeyError: 'k'\n"]`},
+lines`, `['Traceback (most recent call last):\n  File "<string>", line 4, in <module>\nValueError: bad\n', '\nThe above exception was the direct cause of the following exception:\n\n', 'Traceback (most recent call last):\n  File "<string>", line 6, in <module>\nKeyError: \'k\'\n']`},
 		{"context", `try:
     try:
         1/0
@@ -55,7 +56,7 @@ lines`, `['ValueError: bad\n', '\nThe above exception was the direct cause of th
 except RuntimeError:
     buf = io.StringIO()
     traceback.print_exc(file=buf)
-buf.getvalue()`, "ZeroDivisionError: division by zero\n\nDuring handling of the above exception, another exception occurred:\n\nRuntimeError: during\n"},
+buf.getvalue()`, "Traceback (most recent call last):\n  File \"<string>\", line 4, in <module>\nZeroDivisionError: division by zero\n\nDuring handling of the above exception, another exception occurred:\n\nTraceback (most recent call last):\n  File \"<string>\", line 6, in <module>\nRuntimeError: during\n"},
 		{"chain=False", `try:
     try:
         1/0
@@ -63,7 +64,7 @@ buf.getvalue()`, "ZeroDivisionError: division by zero\n\nDuring handling of the 
         raise RuntimeError("during")
 except RuntimeError as e:
     r = [traceback.format_exc(chain=False), traceback.format_exception(e, chain=False)]
-r`, `['RuntimeError: during\n', ['RuntimeError: during\n']]`},
+r`, `['Traceback (most recent call last):\n  File "<string>", line 6, in <module>\nRuntimeError: during\n', ['Traceback (most recent call last):\n  File "<string>", line 6, in <module>\nRuntimeError: during\n']]`},
 		{"from None", `try:
     try:
         1/0
@@ -71,7 +72,7 @@ r`, `['RuntimeError: during\n', ['RuntimeError: during\n']]`},
         raise ValueError("x") from None
 except ValueError as e:
     r = traceback.format_exception(type(e), e, e.__traceback__)
-r`, `['ValueError: x\n']`},
+r`, `['Traceback (most recent call last):\n  File "<string>", line 6, in <module>\nValueError: x\n']`},
 		{"three deep", `try:
     try:
         try:
@@ -82,7 +83,7 @@ r`, `['ValueError: x\n']`},
         raise KeyError("three")
 except KeyError:
     s = traceback.format_exc()
-s`, "TypeError: one\n\nThe above exception was the direct cause of the following exception:\n\nValueError: two\n\nDuring handling of the above exception, another exception occurred:\n\nKeyError: 'three'\n"},
+s`, "Traceback (most recent call last):\n  File \"<string>\", line 5, in <module>\nTypeError: one\n\nThe above exception was the direct cause of the following exception:\n\nTraceback (most recent call last):\n  File \"<string>\", line 7, in <module>\nValueError: two\n\nDuring handling of the above exception, another exception occurred:\n\nTraceback (most recent call last):\n  File \"<string>\", line 9, in <module>\nKeyError: 'three'\n"},
 		{"runtime errors", `r = []
 try:
     {}["zz"]
@@ -96,14 +97,14 @@ try:
     int("q")
 except ValueError as e:
     r.append(traceback.format_exception_only(e)[0])
-r`, `["KeyError: 'zz'\n", 'IndexError: list index out of range\n', "ValueError: invalid literal for int() with base 10: 'q'\n"]`},
+r`, `['Traceback (most recent call last):\n  File "<string>", line 4, in <module>\nKeyError: \'zz\'\n', 'Traceback (most recent call last):\n  File "<string>", line 8, in <module>\nIndexError: list index out of range\n', "ValueError: invalid literal for int() with base 10: 'q'\n"]`},
 		{"from a helper", `def helper():
     return traceback.format_exc()
 try:
     raise TypeError("in helper")
 except TypeError:
     s = helper()
-s`, "TypeError: in helper\n"},
+s`, "Traceback (most recent call last):\n  File \"<string>\", line 5, in <module>\nTypeError: in helper\n"},
 		{"after the handler", `try:
     raise TypeError("gone")
 except TypeError:
@@ -133,7 +134,7 @@ except ValueError as e:
     traceback.print_exc()
     traceback.print_exception(e)
 traceback.print_exc()`)
-	if got, want := stderr.String(), "ValueError: to stderr\nValueError: to stderr\nNoneType: None\n"; got != want {
+	if got, want := stderr.String(), "Traceback (most recent call last):\n  File \"<string>\", line 3, in <module>\nValueError: to stderr\nTraceback (most recent call last):\n  File \"<string>\", line 3, in <module>\nValueError: to stderr\nNoneType: None\n"; got != want {
 		t.Errorf("stderr %q, want %q", got, want)
 	}
 	if out := p.GetOutput(); out != "" {

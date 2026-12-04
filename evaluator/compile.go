@@ -249,13 +249,9 @@ func resolveDefaults(ctx context.Context, env *object.Environment, parameters []
 // fixErrorPos gives an Error with a zero line or empty file the position of
 // the node being evaluated, so error reports name the statement that failed.
 func fixErrorPos(ctx context.Context, obj object.Object, line int) object.Object {
-	if err, ok := obj.(*object.Error); ok {
-		if err.Line == 0 {
-			err.Line = line
-		}
-		if err.File == "" {
-			err.File = GetSourceFileFromContext(ctx)
-		}
+	switch obj.(type) {
+	case *object.Error, *object.Exception:
+		stampPos(ctx, obj, line)
 	}
 	return obj
 }
@@ -325,6 +321,8 @@ func compileProgramNode(n *ast.Program) object.EvalFn {
 				// `ValueError("x")`) is an ordinary result and flows through
 				// unchanged.
 				if result.ExceptionType == object.ExceptionTypeSystemExit || result.Raised {
+					stampRaised(result, lines[i])
+					noteUncaught(ctx, result)
 					return result
 				}
 			}
@@ -385,8 +383,11 @@ func compileBlock(n *ast.BlockStatement) object.EvalFn {
 				if rt == object.RETURN_OBJ || rt == object.BREAK_OBJ || rt == object.CONTINUE_OBJ {
 					return result
 				}
-				if rt == object.EXCEPTION_OBJ && isRaised(r) {
-					return result
+				if rt == object.EXCEPTION_OBJ {
+					if ex, ok := r.(*object.Exception); ok && ex.Raised {
+						stampRaised(ex, lines[i])
+						return result
+					}
 				}
 			}
 		}
@@ -2060,6 +2061,7 @@ func compileFunctionStatement(n *ast.FunctionStatement) object.EvalFn {
 	var generatorPlan any
 	if containsYield(n.Function.Body) {
 		plan = buildGeneratorPlan(n.Function.Body)
+		plan.name = n.Name.Value()
 		generatorPlan = plan
 	}
 	return func(ctx context.Context, env *object.Environment) object.Object {
@@ -3769,7 +3771,7 @@ func callWithExit(ctx context.Context, inst *object.Instance, result object.Obje
 			handled = r
 			r.Raised = false
 		case *object.Error:
-			e := &object.Exception{Message: r.Message, ExceptionType: errorExceptionType(r)}
+			e := exceptionFromError(r, false)
 			excType = exceptionTypeObject(e)
 			excVal = e
 		}
@@ -3808,6 +3810,9 @@ func callWithExit(ctx context.Context, inst *object.Instance, result object.Obje
 }
 
 func compileTry(n *ast.TryStatement) object.EvalFn {
+	// where is shared by the exceptions raised and caught in this try
+	// statement's own scope.
+	var where locationCache
 	body := compileStmt(n.Body)
 	bodyLine := n.Body.Line()
 	exceptBodies := make([]object.EvalFn, len(n.ExceptClauses))
@@ -3857,7 +3862,7 @@ func compileTry(n *ast.TryStatement) object.EvalFn {
 				return result // always propagates
 			}
 
-			i, exceptionObj, raised := matchExceptClause(ctx, n.ExceptClauses, result, env)
+			i, exceptionObj, raised := matchExceptClause(ctx, n.ExceptClauses, n.Scope, &where, result, env)
 			if raised != nil {
 				return raised
 			}
@@ -3923,14 +3928,14 @@ func compileTry(n *ast.TryStatement) object.EvalFn {
 // exception or internal error: its index (-1 when none matches) and the
 // exception as the handler sees it (an internal error converted to an
 // exception). raised is a raise from evaluating an except type expression.
-func matchExceptClause(ctx context.Context, clauses []*ast.ExceptClause, result object.Object, env *object.Environment) (int, object.Object, object.Object) {
+// scope is the function or class the try statement is in ("" at module
+// level): it names where an exception raised in that same scope came from,
+// sharing the Location in where.
+func matchExceptClause(ctx context.Context, clauses []*ast.ExceptClause, scope string, where *locationCache, result object.Object, env *object.Environment) (int, object.Object, object.Object) {
+	noteCaught(ctx, result, scope, env, where)
 	var exceptionObj object.Object = result
 	if err, ok := result.(*object.Error); ok {
-		exceptionObj = &object.Exception{
-			Message:       err.Message,
-			ExceptionType: errorExceptionType(err),
-			Raised:        true,
-		}
+		exceptionObj = exceptionFromError(err, true)
 	}
 	for i, exceptClause := range clauses {
 		if exceptClause.ExceptType != nil {
@@ -3964,7 +3969,7 @@ func chainHandledException(result, handled object.Object) object.Object {
 		if !isErr {
 			return result
 		}
-		exc = &object.Exception{Message: err.Message, ExceptionType: errorExceptionType(err), Raised: true}
+		exc = exceptionFromError(err, true)
 		result = exc
 	}
 	if exc == h || exc.Context != nil {

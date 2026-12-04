@@ -91,16 +91,21 @@ type genRegion struct {
 	finally   int    // try regions: finally body start, -1 = none
 	end       int    // with: index after the statement (where a suppressed exception resumes)
 	clauses   []*ast.ExceptClause
-	starts    []int // regTry: item index of each except clause body
+	starts    []int          // regTry: item index of each except clause body
+	scope     string         // regTry: the try statement's Scope
+	where     *locationCache // regTry: shared by exceptions raised and caught in its scope
 }
 
 // genPlan is a generator function's compiled shape.
 type genPlan struct {
 	items   []genItem
+	lines   []int32 // source line of each item's statement, for error positions (kept apart: only errors read it)
 	regions []genRegion
-	nTry    int // try statements flattened (parked-completion slots)
-	nWith   int // with statements flattened (manager slots)
-	start   int // item a new generator starts at (1 for a generator expression)
+	nTry    int           // try statements flattened (parked-completion slots)
+	nWith   int           // with statements flattened (manager slots)
+	start   int           // item a new generator starts at (1 for a generator expression)
+	name    string        // the generator function's name, for error positions
+	where   locationCache // shared by exceptions leaving the generator
 
 	// drain, for a generator expression, collects all of a generator that
 	// has not started in one loop (see compileGenexpDrain).
@@ -110,11 +115,13 @@ type genPlan struct {
 // buildGeneratorPlan compiles a generator body into resumable items.
 func buildGeneratorPlan(body *ast.BlockStatement) *genPlan {
 	plan := &genPlan{}
-	var cur int32 // region the items being emitted sit in
+	var cur int32     // region the items being emitted sit in
+	var curLine int32 // line of the statement being emitted
 
 	emit := func(it genItem) int {
 		it.region = cur
 		plan.items = append(plan.items, it)
+		plan.lines = append(plan.lines, curLine)
 		return len(plan.items) - 1
 	}
 	addRegion := func(r genRegion) int32 {
@@ -143,6 +150,7 @@ func buildGeneratorPlan(body *ast.BlockStatement) *genPlan {
 	}
 	buildList = func(stmts []ast.Statement, brk, cont, depth int) {
 		for _, s := range stmts {
+			curLine = int32(s.Line())
 			if !stmtContainsYield(s) {
 				run(s, brk, cont)
 				continue
@@ -208,7 +216,7 @@ func buildGeneratorPlan(body *ast.BlockStatement) *genPlan {
 				slot := plan.nTry
 				plan.nTry++
 				tryID := addRegion(genRegion{kind: regTry, parent: parent, slot: slot, finally: -1,
-					clauses: st.ExceptClauses, starts: make([]int, len(st.ExceptClauses))})
+					clauses: st.ExceptClauses, starts: make([]int, len(st.ExceptClauses)), scope: st.Scope, where: new(locationCache)})
 				ids := []int32{tryID}
 				cur = tryID
 				buildBlock(st.Body, brk, cont, depth)
@@ -567,11 +575,21 @@ func (st *genState) pausedRegion() int32 {
 // any region it ends the generator and is returned (stop); inside one it
 // unwinds to the handler.
 func (st *genState) fail(ctx context.Context, g *object.Instance, region int32, err object.Object) (object.Object, bool) {
+	// The item that failed is the one just run.
+	if i := st.cursor - 1; i >= 0 && i < len(st.plan.lines) {
+		stampPos(ctx, err, int(st.plan.lines[i]))
+	}
 	if region == 0 {
 		st.finish()
-		return leakedStopIteration(err), true
+		res := leakedStopIteration(err)
+		noteScopeExit(ctx, res, st.plan.name, st.env, &st.plan.where)
+		return res, true
 	}
-	return st.unwind(ctx, g, region, genCompletion{kind: compRaise, val: err})
+	res, stop := st.unwind(ctx, g, region, genCompletion{kind: compRaise, val: err})
+	if stop {
+		noteScopeExit(ctx, res, st.plan.name, st.env, &st.plan.where)
+	}
+	return res, stop
 }
 
 // leakedStopIteration turns a StopIteration raised inside a generator's body
@@ -611,7 +629,7 @@ func (st *genState) unwind(ctx context.Context, g *object.Instance, r int32, c g
 		switch reg.kind {
 		case regTry:
 			if c.kind == compRaise && len(reg.clauses) > 0 && !isProtected(c.val) {
-				i, exc, raised := matchExceptClause(ctx, reg.clauses, c.val, st.env)
+				i, exc, raised := matchExceptClause(ctx, reg.clauses, reg.scope, reg.where, c.val, st.env)
 				if raised != nil {
 					c.val = raised
 				} else if i >= 0 {
@@ -738,6 +756,7 @@ func compileGeneratorExpression(n *ast.ListComprehension) object.EvalFn {
 	wrap(n.Variables, n.Iterable, n.Condition)
 	plan := buildGeneratorPlan(&ast.BlockStatement{Token: line, Statements: []ast.Statement{body}})
 	plan.start = 1
+	plan.name = "<genexpr>"
 	first := plan.items[0].fn
 	// Loop variables that are plain names get slots in the generator's
 	// scope, so binding one per element needs no map.

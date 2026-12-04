@@ -239,8 +239,9 @@ sqlite3.connect("`+outside+`")
 	if !strings.Contains(dbapiErr.Error(), "is not in the allowed paths") {
 		t.Fatalf("sqlite3 refusal: %v", dbapiErr)
 	}
+	// The position differs by design: each names the module that raised it.
 	stripLoc := func(s string) string {
-		if i := strings.Index(s, " (line"); i >= 0 {
+		if i := strings.LastIndex(s, " ("); i >= 0 && strings.HasSuffix(s, ")") {
 			return s[:i]
 		}
 		return s

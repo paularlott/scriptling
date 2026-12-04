@@ -88,7 +88,10 @@ type Parser struct {
 	tooDeep   string
 
 	nestedFuncStack []bool // stack: one bool per active function parse, true if body contains nested func/lambda/class
-	symbols         *ast.SymbolTable
+	// scopes names the functions and classes being parsed, innermost last,
+	// for TryStatement.Scope.
+	scopes  []string
+	symbols *ast.SymbolTable
 
 	// genexps holds the generator expressions parsed in the function bodies
 	// being parsed; genexpBase is where each body's start in it. A generator
@@ -2111,6 +2114,8 @@ func (p *Parser) parseFunctionStatement() *ast.FunctionStatement {
 	}
 
 	stmt.Name = p.ident(p.curToken.Literal)
+	p.scopes = append(p.scopes, p.curToken.Literal)
+	defer func() { p.scopes = p.scopes[:len(p.scopes)-1] }()
 
 	if !p.expectPeek(token.LPAREN) {
 		return nil
@@ -2165,6 +2170,8 @@ func (p *Parser) parseClassStatement() *ast.ClassStatement {
 	}
 
 	stmt.Name = p.ident(p.curToken.Literal)
+	p.scopes = append(p.scopes, p.curToken.Literal)
+	defer func() { p.scopes = p.scopes[:len(p.scopes)-1] }()
 
 	// Check for optional base class: class Name(BaseClass):
 	// BaseClass can be a dotted name like html.parser.HTMLParser
@@ -2944,6 +2951,9 @@ func (p *Parser) parseSetLiteralFrom(_ ast.LineInfo, first ast.Expression) ast.E
 
 func (p *Parser) parseTryStatement() *ast.TryStatement {
 	stmt := &ast.TryStatement{Token: p.nodeLine()}
+	if len(p.scopes) > 0 {
+		stmt.Scope = p.scopes[len(p.scopes)-1]
+	}
 
 	if !p.expectPeek(token.COLON) {
 		return nil

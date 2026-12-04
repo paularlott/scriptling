@@ -969,7 +969,6 @@ type Function struct {
 	LocalSlots       map[string]int
 	LocalSlotNames   []string
 	ParamSlotIndexes []int
-	ReuseCallEnv     bool
 
 	// CompiledDefaults holds the compiled form of each DefaultValues entry,
 	// built once at definition time so calls that fill in a default do not
@@ -992,6 +991,16 @@ type Function struct {
 	CompilerOwned bool
 	// Abstract marks a method decorated with abc.abstractmethod.
 	Abstract bool
+	// ReuseCallEnv is kept with the other flags so they share one word: the
+	// struct then fits its allocation size class with ErrorLocation.
+	ReuseCallEnv bool
+	// ErrorLocation memoises where errors and exceptions leaving this
+	// function were raised: its name and its module's file (__file__, or a
+	// library's module name). The evaluator resolves it the first time one
+	// leaves the function, so normal calls never pay for it, and every
+	// exception leaving the function then shares it. Written only for
+	// CompilerOwned functions, under the same contract as CompiledBody.
+	ErrorLocation *Location
 	// GeneratorPlan is the evaluator's compiled resumable plan for a
 	// generator function (body contains yield; opaque here, a
 	// *evaluator.genPlan). Non-nil marks a generator: calling one
@@ -2800,10 +2809,11 @@ func (d *Dict) DeleteByString(name string) bool {
 }
 
 type Error struct {
-	Message  string
-	Line     int
-	File     string
-	Function string
+	Message string
+	Line    int
+	// Location is the file and function the error happened in, filled in as
+	// it propagates. An exception converted from the error shares it.
+	Location
 	// ExceptionType names the Python exception this error corresponds to, e.g.
 	// "ZeroDivisionError". It lets `except <Type>:` match a runtime error
 	// precisely instead of the try handler having to guess the type from the
@@ -2881,6 +2891,34 @@ type Exception struct {
 	// system (a file the process may not read) or raised by the script itself
 	// is an ordinary exception that except PermissionError/OSError catches.
 	Security bool
+	// Line and Where say where the exception was raised: the line of the
+	// innermost statement, and the file of the module and the function
+	// ("<module>", or "" for one that left the program uncaught at module
+	// level). They are recorded as the exception propagates, only on the
+	// error path, and the first record wins, so a re-raise keeps the
+	// original place. Line is 0 when not recorded: the exception was never
+	// raised, or is a StopIteration. Where is nil until the function is
+	// known; it is shared (by the exceptions leaving one function, or with
+	// the internal error the exception stands for), so it is replaced, never
+	// written through. Line is an int32 and Where a pointer so the struct
+	// stays in its allocation size class. Position reads both.
+	Line  int32
+	Where *Location
+}
+
+// Location names the source file and the function an error or exception
+// happened in ("" where not known).
+type Location struct {
+	File     string
+	Function string
+}
+
+// Position is where the exception was raised: "" and 0 where not recorded.
+func (ex *Exception) Position() (file string, line int, function string) {
+	if ex.Where != nil {
+		file, function = ex.Where.File, ex.Where.Function
+	}
+	return file, int(ex.Line), function
 }
 
 func (ex *Exception) Type() ObjectType { return EXCEPTION_OBJ }

@@ -42,3 +42,44 @@ for n in range(400):
 func BenchmarkContainer_Builtins(b *testing.B) {
 	benchScript(b, containerBenchScript)
 }
+
+// exceptionBenchScript raises and catches across nested calls in a loop,
+// the error path that recording an exception's location adds work to.
+const exceptionBenchScript = `
+def leaf(i):
+    if i % 2:
+        raise ValueError("odd")
+    return 1 / 0
+
+def mid(i):
+    return leaf(i)
+
+total = 0
+for i in range(400):
+    try:
+        mid(i)
+    except (ValueError, ZeroDivisionError) as e:
+        total += 1
+`
+
+func BenchmarkException_RaiseCatch(b *testing.B) {
+	benchScript(b, exceptionBenchScript)
+}
+
+// exceptionSameScopeBenchScript raises and catches in one scope, and catches
+// an internal error from a builtin: no function exit names these, the try
+// statement does.
+const exceptionSameScopeBenchScript = `
+total = 0
+for i in range(400):
+    try:
+        if i % 2:
+            raise KeyError("k")
+        int("x")
+    except (KeyError, ValueError) as e:
+        total += 1
+`
+
+func BenchmarkException_SameScope(b *testing.B) {
+	benchScript(b, exceptionSameScopeBenchScript)
+}

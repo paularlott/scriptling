@@ -1531,6 +1531,10 @@ type TryStatement struct {
 	ExceptClauses []*ExceptClause // multiple except blocks
 	Else          *BlockStatement // runs only when no exception was raised
 	Finally       *BlockStatement
+	// Scope names the function or class the try statement is in ("" at
+	// module level), so an exception raised and caught in the same scope can
+	// say which function raised it.
+	Scope string
 }
 
 func (ts *TryStatement) statementNode()       {}

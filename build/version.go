@@ -3,4 +3,4 @@ package build
 
 // Version is the current version of Scriptling
 // This should be updated for each release
-const Version = "0.45.4"
+const Version = "0.46.0"

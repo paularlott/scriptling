@@ -7,6 +7,7 @@ import (
 	"os"
 	"runtime/debug"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -1371,22 +1372,7 @@ func (p *Scriptling) evaluateScriptLibrary(ctx context.Context, name string, scr
 	}
 	if err, ok := result.(*object.Error); ok {
 		// Include location info in the error message
-		msg := err.Message
-		if err.Line > 0 || err.File != "" {
-			loc := ""
-			if err.File != "" {
-				loc = err.File
-			}
-			if err.Line > 0 {
-				if loc != "" {
-					loc += fmt.Sprintf(":%d", err.Line)
-				} else {
-					loc = fmt.Sprintf("line %d", err.Line)
-				}
-			}
-			msg = fmt.Sprintf("%s (%s)", msg, loc)
-		}
-		return nil, fmt.Errorf("%s", msg)
+		return nil, fmt.Errorf("%s", err.Message+positionSuffix(err.File, err.Line))
 	}
 
 	// Extract all defined names from the library environment, in definition
@@ -1450,6 +1436,20 @@ func (p *Scriptling) GetOutput() string {
 	return p.env.GetOutput()
 }
 
+// positionSuffix is the " (file:line)" an error message ends with when its
+// position is known: " (line N)" without a file, "" without either.
+func positionSuffix(file string, line int) string {
+	switch {
+	case file != "" && line > 0:
+		return " (" + file + ":" + strconv.Itoa(line) + ")"
+	case file != "":
+		return " (" + file + ")"
+	case line > 0:
+		return " (line " + strconv.Itoa(line) + ")"
+	}
+	return ""
+}
+
 // handleResult converts an Object result to (Object, error)
 //
 // Return behavior:
@@ -1468,27 +1468,14 @@ func (p *Scriptling) handleResult(result object.Object, contextMsg string) (obje
 	switch obj := result.(type) {
 	case *object.Error:
 		// Build error message with location info
-		msg := obj.Message
-		if obj.Line > 0 || obj.File != "" {
-			loc := ""
-			if obj.File != "" {
-				loc = obj.File
-			}
-			if obj.Line > 0 {
-				if loc != "" {
-					loc += fmt.Sprintf(":%d", obj.Line)
-				} else {
-					loc = fmt.Sprintf("line %d", obj.Line)
-				}
-			}
-			msg = fmt.Sprintf("%s (%s)", msg, loc)
-		}
+		msg := obj.Message + positionSuffix(obj.File, obj.Line)
 		if contextMsg != "" {
 			return obj, fmt.Errorf("%s: %s", contextMsg, msg)
 		}
 		return obj, fmt.Errorf("%s", msg)
 
 	case *object.Exception:
+		excFile, excLine, _ := obj.Position()
 		if obj.IsSystemExit() {
 			// Always return the Exception object for consistency
 			// Error return indicates whether it's an error condition
@@ -1505,10 +1492,11 @@ func (p *Scriptling) handleResult(result object.Object, contextMsg string) (obje
 		}
 		// Other exceptions. An empty message (raise ValueError) still names
 		// the type, as Python's traceback does.
-		if obj.Message == "" && obj.ExceptionType != "" {
-			return obj, fmt.Errorf("%s", obj.ExceptionType)
+		msg := obj.Message
+		if msg == "" && obj.ExceptionType != "" {
+			msg = obj.ExceptionType
 		}
-		return obj, fmt.Errorf("%s", obj.Message)
+		return obj, fmt.Errorf("%s", msg+positionSuffix(excFile, excLine))
 
 	default:
 		return result, nil
