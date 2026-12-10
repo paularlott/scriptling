@@ -109,6 +109,7 @@ Example:
 
   # With streaming completion
   response = client.completion_stream("gpt-4", [{"role": "user", "content": "What time is it?"}], tools=schemas)`).
+		MethodWithHelp("add_mcp_tools", registryAddMCPToolsMethod, addMCPToolsHelp).
 		MethodWithHelp("get_handler", registryGetHandlerMethod, `get_handler(name) - Get tool handler by name
 
 Parameters:

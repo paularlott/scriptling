@@ -149,6 +149,7 @@ var supportPackages = map[string]string{
 	"net/internal":               "shared code for net/multicast and net/unicast",
 	"messaging/shared":           "shared code for the messaging clients",
 	"provision/become":           "privilege-escalation helper for provision/*",
+	"mcp/toolspec":               "@mcp.tool registry decoding and argument typing, shared by mcp/decorated and ai/tools",
 }
 
 // allowedLibraryEdges are the reviewed exceptions to the leaf rule: an

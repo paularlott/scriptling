@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"math"
 	"os"
 	"strings"
 	"unicode/utf8"
@@ -15,6 +14,7 @@ import (
 	"github.com/paularlott/scriptling"
 	"github.com/paularlott/scriptling/conversion"
 	extlibsmcp "github.com/paularlott/scriptling/extlibs/mcp"
+	"github.com/paularlott/scriptling/extlibs/mcp/decorated"
 	"github.com/paularlott/scriptling/extlibs/netsecurity"
 	"github.com/paularlott/scriptling/extlibs/secretprovider"
 	"github.com/paularlott/scriptling/object"
@@ -172,40 +172,6 @@ func FileReader(path string) func() ([]byte, error) {
 	return func() ([]byte, error) { return os.ReadFile(path) }
 }
 
-// isStructuredResponse reports whether the script marked its response for
-// tool.return_structured() (rather than return_string/return_object), by
-// setting extlibsmcp.MCPResponseStructuredVarName.
-func isStructuredResponse(p *scriptling.Scriptling) bool {
-	v, err := p.GetVarAsObject(extlibsmcp.MCPResponseStructuredVarName)
-	if err != nil {
-		return false
-	}
-	b, ok := v.(*object.Boolean)
-	return ok && b.BoolValue()
-}
-
-// structuredResponseFromJSON builds a structured MCP tool response (both
-// StructuredContent and, per the MCP spec's backwards-compatibility
-// guidance, a text fallback) from the JSON tool.return_structured() already
-// serialized and validated as a JSON object.
-func structuredResponseFromJSON(jsonText string) (*mcplib.ToolResponse, error) {
-	// json.Decoder.UseNumber(), not json.Unmarshal: plain json.Unmarshal into
-	// map[string]any decodes every JSON number as float64, which loses
-	// precision for integers beyond 2^53 — and this text already went
-	// through one JSON round trip to get here (the script's return value ->
-	// this JSON string), with NewToolResponseStructured about to re-marshal
-	// the decoded map for the wire, so a value that could've stayed exact
-	// end-to-end would otherwise get silently rounded on the way through.
-	// json.Number preserves the original digits and re-marshals identically.
-	dec := json.NewDecoder(strings.NewReader(jsonText))
-	dec.UseNumber()
-	var data map[string]any
-	if err := dec.Decode(&data); err != nil {
-		return nil, fmt.Errorf("failed to decode structured response: %w", err)
-	}
-	return mcplib.NewToolResponseStructured(data), nil
-}
-
 // BuildToolHandler reads the script once at registration time and returns a
 // ToolHandler that runs a fresh interpreter per invocation. The script receives
 // its parameters via mcp.tool.get_* helpers and returns its result via
@@ -213,130 +179,6 @@ func structuredResponseFromJSON(jsonText string) (*mcplib.ToolResponse, error) {
 //
 // Tool scripts resolve imports only via the configured library dirs (and pack
 // loader); pass the tools dir in cfg.LibDirs if sibling imports are needed.
-// pythonStyleJSONNumbers converts JSON-decoded values in place the way
-// Python's json module presents them: whole numbers become integers, the
-// rest stay floats, recursively through maps and slices. Go's encoding/json
-// decodes every number as float64, so tool arguments like {"n": 21} would
-// otherwise reach script functions as floats (n * 2 == 42.0).
-// ParamTypes maps each declared parameter's name to its type string, for
-// TypedToolArgs. A nil or empty list gives a nil map.
-func ParamTypes(declared []toolmetadata.ToolParameter) map[string]string {
-	if len(declared) == 0 {
-		return nil
-	}
-	types := make(map[string]string, len(declared))
-	for _, p := range declared {
-		types[p.Name] = p.Type
-	}
-	return types
-}
-
-// TypedToolArgs returns a copy of a tool call's JSON arguments with each one
-// converted to its declared type, the way a script expects to receive it:
-// an integer parameter as an int (JSON decodes every number as a float64, so
-// 7 would otherwise arrive as 7.0), a number parameter as a float (2 is 2.0),
-// and arrays of either element by element. Arguments without a declared
-// numeric type, and anything nested inside them, are converted as Python's
-// json module would (whole numbers become ints, see pythonStyleJSONNumbers).
-// The server has already validated the arguments against the schema, so a
-// value that doesn't fit its type is passed through unchanged.
-func TypedToolArgs(args map[string]any, types map[string]string) map[string]any {
-	out := make(map[string]any, len(args))
-	for k, v := range args {
-		switch types[k] {
-		case "int", "integer":
-			out[k] = jsonInt(v)
-		case "float", "number":
-			out[k] = jsonFloat(v)
-		case "array:int", "array:integer":
-			out[k] = mapJSONList(v, jsonInt)
-		case "array:float", "array:number":
-			out[k] = mapJSONList(v, jsonFloat)
-		default:
-			out[k] = pythonStyleJSONNumbers(v)
-		}
-	}
-	return out
-}
-
-// jsonInt converts a JSON-decoded whole number to int64.
-func jsonInt(v any) any {
-	switch t := v.(type) {
-	case float64:
-		if t == math.Trunc(t) && t >= math.MinInt64 && t < math.MaxInt64 {
-			return int64(t)
-		}
-		return t
-	case json.Number:
-		if i, err := t.Int64(); err == nil {
-			return i
-		}
-		if f, err := t.Float64(); err == nil {
-			return jsonInt(f)
-		}
-		return v
-	case int:
-		return int64(t)
-	default:
-		return v
-	}
-}
-
-// jsonFloat converts a JSON-decoded number to float64.
-func jsonFloat(v any) any {
-	switch t := v.(type) {
-	case float64:
-		return t
-	case json.Number:
-		if f, err := t.Float64(); err == nil {
-			return f
-		}
-		return v
-	case int:
-		return float64(t)
-	case int64:
-		return float64(t)
-	default:
-		return v
-	}
-}
-
-// mapJSONList applies conv to every element of a JSON array, returning a new
-// slice; a value that isn't an array is passed through.
-func mapJSONList(v any, conv func(any) any) any {
-	list, ok := v.([]any)
-	if !ok {
-		return pythonStyleJSONNumbers(v)
-	}
-	out := make([]any, len(list))
-	for i, elem := range list {
-		out[i] = conv(elem)
-	}
-	return out
-}
-
-func pythonStyleJSONNumbers(v any) any {
-	switch t := v.(type) {
-	case map[string]any:
-		for k, elem := range t {
-			t[k] = pythonStyleJSONNumbers(elem)
-		}
-		return t
-	case []any:
-		for i, elem := range t {
-			t[i] = pythonStyleJSONNumbers(elem)
-		}
-		return t
-	case float64:
-		if t == float64(int64(t)) {
-			return int64(t)
-		}
-		return t
-	default:
-		return v
-	}
-}
-
 func BuildToolHandler(scriptPath string, cfg HandlerConfig) (mcplib.ToolHandler, error) {
 	script, err := os.ReadFile(scriptPath)
 	if err != nil {
@@ -408,7 +250,6 @@ func BuildToolHandlerFunc(src []byte, funcName string, cfg HandlerConfig) mcplib
 // declared parameters are known: each argument is converted to its declared
 // type (see TypedToolArgs) before the function is called.
 func BuildToolHandlerFuncParams(src []byte, funcName string, declared []toolmetadata.ToolParameter, cfg HandlerConfig) mcplib.ToolHandler {
-	types := ParamTypes(declared)
 	return func(ctx context.Context, req *mcplib.ToolRequest) (*mcplib.ToolResponse, error) {
 		p := prepareScriptling(cfg, nil)
 		defer p.Close()
@@ -418,89 +259,7 @@ func BuildToolHandlerFuncParams(src []byte, funcName string, declared []toolmeta
 		if evalErr != nil {
 			return nil, fmt.Errorf("failed to load tool source: %w", evalErr)
 		}
-
-		// Build kwargs from the MCP request params.
-		kwargs := scriptling.Kwargs(TypedToolArgs(req.Args(), types))
-
-		// Call the tool function.
-		result, callErr := p.CallFunctionWithContext(ctx, funcName, kwargs)
-
-		// Check for explicit MCP response set by tool.return_error /
-		// tool.return_string / tool.return_object. These set __mcp_response
-		// and raise SystemExit, so we read the stored response and use it.
-		if respObj, getErr := p.GetVarAsObject(extlibsmcp.MCPResponseVarName); getErr == nil {
-			if s, ok := respObj.(*object.String); ok && s.StringValue() != "" {
-				if callErr != nil {
-					// tool.return_error — return as MCP error response.
-					return mcplib.NewToolResponseError(s.StringValue()), nil
-				}
-				if isStructuredResponse(p) {
-					return structuredResponseFromJSON(s.StringValue())
-				}
-				// tool.return_string / return_object — return as text response.
-				return mcplib.NewToolResponseText(s.StringValue()), nil
-			}
-		}
-
-		if callErr != nil {
-			return mcplib.NewToolResponseError(callErr.Error()), nil
-		}
-
-		// Map the return value to an MCP tool response.
-		return toolResultToResponse(result)
-	}
-}
-
-// toolResultToResponse converts a scriptling return value from a decorated tool
-// function into an MCP ToolResponse.
-func toolResultToResponse(result object.Object) (*mcplib.ToolResponse, error) {
-	if result == nil {
-		return mcplib.NewToolResponseText(""), nil
-	}
-
-	switch v := result.(type) {
-	case *object.Null:
-		return mcplib.NewToolResponseText(""), nil
-
-	case *object.String:
-		return mcplib.NewToolResponseText(v.StringValue()), nil
-
-	case *object.Integer:
-		s, _ := v.CoerceString()
-		return mcplib.NewToolResponseText(s), nil
-
-	case *object.Float:
-		s, _ := v.CoerceString()
-		return mcplib.NewToolResponseText(s), nil
-
-	case *object.Boolean:
-		s, _ := v.CoerceString()
-		return mcplib.NewToolResponseText(s), nil
-
-	case *object.Dict, *object.List:
-		goVal := conversion.ToGo(result)
-		jsonBytes, err := json.Marshal(goVal)
-		if err != nil {
-			return nil, mcplib.NewToolErrorInternal(fmt.Sprintf("failed to encode response as JSON: %v", err))
-		}
-		return mcplib.NewToolResponseText(string(jsonBytes)), nil
-
-	case *object.Error:
-		return mcplib.NewToolResponseError(v.Message), nil
-
-	case *object.Exception:
-		msg := v.Message
-		if msg == "" {
-			msg = "tool raised an exception"
-		}
-		return mcplib.NewToolResponseError(msg), nil
-
-	default:
-		// Fallback: coerce to string.
-		if s, err := result.CoerceString(); err == nil {
-			return mcplib.NewToolResponseText(s), nil
-		}
-		return mcplib.NewToolResponseText(""), nil
+		return decorated.CallTool(ctx, p, funcName, req.Args(), declared)
 	}
 }
 
