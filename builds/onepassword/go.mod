@@ -32,30 +32,30 @@ require (
 	github.com/ianlancetaylor/demangle v0.0.0-20261130012334-e0087895d102 // indirect
 	github.com/jackc/pgpassfile v1.0.0 // indirect
 	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect
-	github.com/jackc/pgx/v5 v5.13.0 // indirect
+	github.com/jackc/pgx/v5 v5.14.1 // indirect
 	github.com/jackc/puddle/v2 v2.2.4 // indirect
 	github.com/klauspost/compress v1.20.5 // indirect
 	github.com/lufia/plan9stats v0.0.0-20261101121723-be84dd9509a0 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
 	github.com/ncruces/go-strftime v1.2.1 // indirect
 	github.com/paularlott/cli v0.10.3 // indirect
-	github.com/paularlott/gossip v0.31.1 // indirect
-	github.com/paularlott/gossiper/client v1.0.0 // indirect
+	github.com/paularlott/gossip v0.32.1 // indirect
+	github.com/paularlott/gossiper/client v1.0.1 // indirect
 	github.com/paularlott/jsonrpc v0.4.0 // indirect
 	github.com/paularlott/logger v0.4.0 // indirect
-	github.com/paularlott/mcp v0.41.0 // indirect
+	github.com/paularlott/mcp v0.42.0 // indirect
 	github.com/paularlott/snapshotkv v0.6.0 // indirect
 	github.com/power-devops/perfstat v0.0.0-20260916203055-22a1a467d9f0 // indirect
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
-	github.com/shamaton/msgpack/v3 v3.3.0 // indirect
+	github.com/shamaton/msgpack/v3 v3.3.1 // indirect
 	github.com/shirou/gopsutil/v3 v3.24.5 // indirect
 	github.com/shoenig/go-m1cpu v0.2.4 // indirect
 	github.com/tetratelabs/wabin v0.0.0-20230304001439-f6f874872834 // indirect
 	github.com/tetratelabs/wazero v1.12.0 // indirect
 	github.com/tklauser/go-sysconf v0.4.0 // indirect
 	github.com/tklauser/numcpus v0.12.0 // indirect
-	github.com/valkey-io/valkey-go v1.0.80 // indirect
-	github.com/yuin/goldmark v1.8.7 // indirect
+	github.com/valkey-io/valkey-go v1.0.81 // indirect
+	github.com/yuin/goldmark v1.8.8 // indirect
 	github.com/yusufpapurcu/wmi v1.2.4 // indirect
 	go.opentelemetry.io/auto/sdk v1.2.2 // indirect
 	go.opentelemetry.io/otel v1.48.0 // indirect

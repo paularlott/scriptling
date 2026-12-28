@@ -259,7 +259,9 @@ func buildLeaderElectionObject(le *leader.LeaderElection, eval evaliface.Evaluat
 					le.Start()
 					return &object.Null{}
 				},
-				HelpText: `start() - Start the leader election process`,
+				HelpText: `start() - Start the leader election process
+
+Returns at once; a leader is elected later, after about leader_timeout.`,
 			},
 			"stop": &object.Builtin{
 				Fn: func(ctx context.Context, kwargs object.Kwargs, args ...object.Object) object.Object {
@@ -951,10 +953,14 @@ Returns:
 
 Parameters:
   check_interval (number or string): Seconds, or a duration like "1s", between leader checks (default: "1s")
-  leader_timeout (number or string): Duration without heartbeat before leader is considered lost (default: "3s")
+  leader_timeout (number or string): How long a leader leads without renewing its votes, and a node waits after start() before it votes; the same on every node (default: "3s")
   heartbeat_msg_type (int): Message type for heartbeat messages (default: 65, reserved range)
-  min_cluster_size (int): Minimum nodes required for quorum, a hard floor; set to the majority of the smallest cluster (default: 0)
+  min_cluster_size (int): Votes needed to lead; set it above half of the most nodes the cluster will have, 2 for up to three and 3 for four or five (default: 0, no minimum)
   metadata_criteria (dict): Optional metadata criteria to limit eligible nodes
+
+The leader is elected by a majority of the eligible nodes, so start an election
+with the same settings on each of them. There is no leader until then: wait for
+has_leader() or an event rather than checking straight after start().
 
 Returns:
   LeaderElection object with start(), stop(), is_leader(), has_leader(), get_leader_id(), on_event()`,

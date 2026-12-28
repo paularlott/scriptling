@@ -1,6 +1,7 @@
 package gossip
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/paularlott/scriptling"
@@ -421,20 +422,100 @@ func TestGossipLeaderElection(t *testing.T) {
 
 	result, err := p.Eval(`
 import scriptling.net.gossip as gossip
+import time
 c = gossip.create(bind_addr="127.0.0.1:0")
 c.start()
-le = c.create_leader_election(check_interval="500ms", leader_timeout="2s")
+le = c.create_leader_election(check_interval="100ms", leader_timeout="500ms")
 le.start()
+before = [le.is_leader(), le.has_leader(), le.get_leader_id()]
+deadline = time.time() + 20
+while not le.has_leader() and time.time() < deadline:
+    time.sleep(0.02)
 is_leader = le.is_leader()
-has_leader = le.has_leader()
 leader_id = le.get_leader_id()
 le.stop()
 c.stop()
-[is_leader == True, has_leader == True, leader_id == c.node_id()]
+[before == [False, False, None], is_leader, leader_id == c.node_id(), not le.is_leader()]
 `)
 	if err != nil {
 		t.Fatalf("script error: %v", err)
 	}
+	allTrue(t, result)
+}
+
+// Three nodes elect one leader between them, and another when it stops. A node
+// left on its own has none.
+func TestGossipLeaderElectionByVote(t *testing.T) {
+	p := newScriptling()
+	addrs := []string{freeAddr(t), freeAddr(t), freeAddr(t)}
+
+	result, err := p.Eval(`
+import scriptling.net.gossip as gossip
+import time
+
+addrs = ["` + strings.Join(addrs, `", "`) + `"]
+nodes = []
+for addr in addrs:
+    c = gossip.create(bind_addr=addr)
+    c.start()
+    if nodes:
+        c.join([addrs[0]])
+    nodes.append({"cluster": c, "events": []})
+
+def wait_for(check):
+    deadline = time.time() + 30
+    while time.time() < deadline:
+        if check():
+            return True
+        time.sleep(0.02)
+    return False
+
+joined = wait_for(lambda: all([n["cluster"].num_alive() == 3 for n in nodes]))
+
+def record(events):
+    return lambda event, node_id: events.append([event, node_id])
+
+for n in nodes:
+    le = n["cluster"].create_leader_election(check_interval="100ms", leader_timeout="500ms", min_cluster_size=2)
+    le.on_event("became_leader", record(n["events"]))
+    le.on_event("stepped_down", record(n["events"]))
+    n["election"] = le
+    le.start()
+
+def agreed(group):
+    ids = [n["election"].get_leader_id() for n in group]
+    leading = [n["cluster"].node_id() for n in group if n["election"].is_leader()]
+    return len(leading) == 1 and all([i == leading[0] for i in ids])
+
+first = wait_for(lambda: agreed(nodes))
+old = [n for n in nodes if n["election"].is_leader()][0]
+rest = [n for n in nodes if not n["election"].is_leader()]
+old_id = old["cluster"].node_id()
+old["election"].stop()
+old["cluster"].stop()
+
+second = wait_for(lambda: agreed(rest))
+last = [n for n in rest if not n["election"].is_leader()][0]
+gone = [n for n in rest if n["election"].is_leader()][0]
+told = wait_for(lambda: old["events"] == [["became_leader", old_id], ["stepped_down", old_id]])
+gone["election"].stop()
+gone["cluster"].stop()
+
+lost = wait_for(lambda: not last["election"].has_leader())
+time.sleep(2)
+alone = not last["election"].has_leader() and last["election"].get_leader_id() is None
+last["election"].stop()
+last["cluster"].stop()
+[joined, first, second, told, lost, alone]
+`)
+	if err != nil {
+		t.Fatalf("script error: %v", err)
+	}
+	allTrue(t, result)
+}
+
+func allTrue(t *testing.T, result object.Object) {
+	t.Helper()
 	list, ok := result.(*object.List)
 	if !ok {
 		t.Fatalf("expected list, got %T", result)

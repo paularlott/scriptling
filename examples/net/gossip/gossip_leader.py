@@ -1,9 +1,10 @@
 #!/usr/bin/env scriptling
 """Example demonstrating leader election with gossip.
 
-Creates three nodes and uses create_leader_election() to elect a leader.
-The node with the lowest ID becomes the leader. Demonstrates event
-handlers and leader state queries.
+Creates three nodes that elect a leader by majority vote, stops the leader,
+and waits for the other two to elect a new one. Every node runs its own
+election, as each one votes. Demonstrates event handlers and leader state
+queries.
 """
 
 import scriptling.net.gossip as gossip
@@ -12,102 +13,91 @@ import time
 
 print("=== Gossip Leader Election Demo ===\n")
 
-events = runtime.sync.Queue("leader_events", maxsize=20)
+events = runtime.sync.Queue("leader_events", maxsize=50)
 
-# Create three nodes
-nodeA = gossip.create(bind_addr="127.0.0.1:19201")
-nodeA.start()
-nodeA.set_metadata("name", "node-A")
 
-nodeB = gossip.create(bind_addr="127.0.0.1:19202")
-nodeB.start()
-nodeB.set_metadata("name", "node-B")
+def wait_for(check, seconds=20):
+    """Wait until check() is true. Returns False if that takes too long."""
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        if check():
+            return True
+        time.sleep(0.05)
+    return False
 
-nodeC = gossip.create(bind_addr="127.0.0.1:19203")
-nodeC.start()
-nodeC.set_metadata("name", "node-C")
 
-print(f"Node A: {nodeA.node_id()[:16]}...")
-print(f"Node B: {nodeB.node_id()[:16]}...")
-print(f"Node C: {nodeC.node_id()[:16]}...")
+def show_events():
+    while events.size() > 0:
+        evt = events.get()
+        print(f"  Event on {evt['on']}: {evt['event']} -> {names[evt['node_id']]}")
 
-# Join cluster
-nodeB.join(["127.0.0.1:19201"])
-nodeC.join(["127.0.0.1:19201"])
-time.sleep(1)
-print(f"\nCluster formed: {nodeA.num_alive()} alive nodes")
 
-# Set up leader election on node A with event tracking
-election = nodeA.create_leader_election(
-    check_interval="500ms",
-    leader_timeout="2s",
-    quorum_percentage=60,
-)
+def record(name):
+    return lambda event, node_id: events.put({"on": name, "event": event, "node_id": node_id})
 
-def on_election_event(event_type, node_id):
-    events.put({"event": event_type, "node_id": node_id})
 
-election.on_event("elected", on_election_event)
-election.on_event("became_leader", on_election_event)
-election.on_event("stepped_down", on_election_event)
-election.on_event("lost", on_election_event)
+# Create three nodes and join them into a cluster
+nodes = []
+names = {}
+for name, port in [("node-A", 19201), ("node-B", 19202), ("node-C", 19203)]:
+    cluster = gossip.create(bind_addr=f"127.0.0.1:{port}")
+    cluster.start()
+    cluster.set_metadata("name", name)
+    if nodes:
+        cluster.join(["127.0.0.1:19201"])
+    nodes.append({"name": name, "cluster": cluster})
+    names[cluster.node_id()] = name
+    print(f"{name}: {cluster.node_id()}")
 
+wait_for(lambda: all([n["cluster"].num_alive() == 3 for n in nodes]))
+print(f"\nCluster formed: {nodes[0]['cluster'].num_alive()} alive nodes")
+
+# Start an election on every node, with the same settings. min_cluster_size is
+# above half of the three nodes, so there can never be two leaders.
 print("\nStarting leader election...")
-election.start()
-time.sleep(1)
+for n in nodes:
+    election = n["cluster"].create_leader_election(
+        check_interval="500ms",
+        leader_timeout="2s",
+        min_cluster_size=2,
+    )
+    for event in ["elected", "became_leader", "stepped_down", "lost"]:
+        election.on_event(event, record(n["name"]))
+    n["election"] = election
+    election.start()
 
-# Check leader state
-print(f"\nHas leader: {election.has_leader()}")
-print(f"Is leader (node A): {election.is_leader()}")
+# There is no leader straight away: the nodes have to vote first
+wait_for(lambda: all([n["election"].has_leader() for n in nodes]))
+for n in nodes:
+    leader_id = n["election"].get_leader_id()
+    print(f"{n['name']}: leader is {names.get(leader_id)}, is_leader={n['election'].is_leader()}")
+time.sleep(0.2)
+show_events()
 
-leader_id = election.get_leader_id()
-if leader_id != None:
-    print(f"Leader ID: {leader_id[:16]}...")
-    leader_node = nodeA.get_node(leader_id)
-    if leader_node != None:
-        print(f"Leader name: {leader_node['metadata']['name']}")
-
-# Process any queued events
-while events.size() > 0:
-    evt = events.get()
-    print(f"  Event: {evt['event']} -> {evt['node_id'][:16]}...")
+leader = [n for n in nodes if n["election"].is_leader()][0]
+others = [n for n in nodes if n["name"] != leader["name"]]
 
 # Demonstrate leader-scoped messaging
-if election.is_leader():
-    print("\nNode A is the leader, can send to eligible peers")
-    election.send_to_peers(gossip.MSG_USER, {"from": "leader"})
+print(f"\n{leader['name']} is the leader, can send to eligible peers")
+leader["election"].send_to_peers(gossip.MSG_USER, {"from": "leader"})
 
-# Now test leader failover: stop the current leader
-if leader_id != None:
-    print(f"\n--- Leader Failover Test ---")
-    if election.is_leader():
-        print("Stopping node A (current leader)...")
-        election.stop()
-        nodeA.stop()
-    elif nodeA.get_node(leader_id) != None and nodeA.get_node(leader_id)["metadata"]["name"] == "node-B":
-        print("Stopping node B (current leader)...")
-        nodeB.stop()
-    else:
-        print("Stopping node C (current leader)...")
-        nodeC.stop()
+# Stop the leader: the other two are a majority and elect one of them
+print("\n--- Leader Failover Test ---")
+print(f"Stopping {leader['name']} (current leader)...")
+leader["election"].stop()
+leader["cluster"].stop()
 
-    time.sleep(2)
-
-    # Check if a new leader was elected on remaining nodes
-    # (Only if node A is still alive)
-    if nodeA.node_id() != None and nodeA.num_alive() != None:
-        alive = nodeA.num_alive()
-        print(f"Remaining alive nodes: {alive}")
-        if election.has_leader():
-            new_leader = election.get_leader_id()
-            if new_leader != None:
-                print(f"New leader elected: {new_leader[:16]}...")
+wait_for(lambda: any([n["election"].is_leader() for n in others]))
+wait_for(lambda: all([n["election"].has_leader() for n in others]))
+for n in others:
+    leader_id = n["election"].get_leader_id()
+    print(f"{n['name']}: leader is {names.get(leader_id)}, is_leader={n['election'].is_leader()}")
+time.sleep(0.2)
+show_events()
 
 # Clean up remaining
-election.stop()
-if nodeA.num_alive() != None:
-    nodeA.stop()
-nodeB.stop()
-nodeC.stop()
+for n in others:
+    n["election"].stop()
+    n["cluster"].stop()
 print("\nAll nodes stopped.")
 print("\n=== Demo Complete ===")

@@ -163,9 +163,11 @@ workers.close()
 
 ### Leader Election
 
-Leader election with configurable quorum and optional metadata filtering:
+The leader is elected by a majority vote, with optional metadata filtering. Start an election with the same settings on every eligible node, as each one votes:
 
 ```python
+import time
+
 election = cluster.create_leader_election(
     check_interval="1s",
     leader_timeout="3s",
@@ -180,6 +182,10 @@ election.on_event("lost", lambda evt, node_id: print("Leader lost"))
 
 election.start()
 
+# There is no leader straight after start(): it takes about leader_timeout.
+while not election.has_leader():
+    time.sleep(0.1)
+
 if election.is_leader():
     election.send_to_peers(128, "leader message")
 
@@ -188,13 +194,13 @@ election.stop()
 
 **Parameters:**
 - `check_interval` - Duration between checks (default: `"1s"`)
-- `leader_timeout` - Duration without heartbeat before leader lost (default: `"3s"`)
+- `leader_timeout` - How long a leader leads without renewing its votes, and a node waits after `start()` before it votes; the same on every node (default: `"3s"`)
 - `heartbeat_msg_type` - Message type for heartbeats (default: 65, reserved range)
-- `min_cluster_size` - Minimum nodes required for quorum, a hard floor; set to the majority of the smallest cluster (default: 0)
+- `min_cluster_size` - Votes needed to lead; set it above half of the most nodes the cluster will have, 2 for up to three and 3 for four or five (default: 0, no minimum)
 - `metadata_criteria` - Optional dict to limit eligible nodes
 
 **Methods:**
-- `start()` / `stop()` - Start/stop election process
+- `start()` / `stop()` - Start voting / stop, giving up leadership
 - `is_leader()` - Check if local node is leader
 - `has_leader()` - Check if any leader is elected
 - `get_leader_id()` - Get leader's node ID (or None)
